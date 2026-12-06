@@ -1,0 +1,17 @@
+{
+  "name": "シャッフル・ブラックジャック",
+  "short_name": "シャッフルBJ",
+  "description": "端末1台を回して遊ぶ、シャッフルありのブラックジャック対戦。オフラインで動きます。",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c1a15",
+  "theme_color": "#0c1a15",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
