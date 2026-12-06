@@ -70,11 +70,9 @@
     return String(v.total) + (v.soft ? '（Aを11）' : '');
   }
 
+  /** 他の人にも見える状態。バーストかどうかは出さない（プレイ中／スタンドのみ） */
   function statusChip(p) {
-    const t = Game.total(p);
-    let cls = p.status;
-    if (p.status === Game.PLAYING && t > 21) cls = 'over';
-    return el('span', { class: 'chip ' + cls, text: Game.statusLabel(p) });
+    return el('span', { class: 'chip ' + Game.publicStatus(p), text: Game.publicStatusLabel(p) });
   }
 
   function shuffleChip(p) {
@@ -278,16 +276,17 @@
         el('h2', { text: '手番' }),
         el('ul', null, [
           li('全員に2枚ずつ配り、席順に1人1アクションずつ動きます。'),
-          li('ヒット：1枚引いて次の人へ。22以上になるとバースト（その場では負けにならない）。'),
-          li('スタンド：もう引かない。以後、手番は来ません。'),
+          li('ヒット：1枚引いて次の人へ。22以上になってもその場では負けにならず、手番も回ってきます（ヒットはできず、シャッフルかスタンドのみ）。'),
+          li('スタンド：もう引かない。以後、手番は来ません。22以上でスタンドするとバーストで確定します。'),
+          li('他の人に見えるのは「プレイ中」か「スタンド」かだけ。バーストしているかどうかはラウンドの結果まで分かりません。'),
           li('21ちょうどでも自動ではスタンドしません。'),
         ]),
         el('h2', { text: 'シャッフル（1ラウンド1回）' }),
         el('ul', null, [
-          li('手番中に、自分以外の誰か1人を指名します（スタンド中・バースト中の人も指名できる）。'),
+          li('手番中に、自分以外の誰か1人を指名します（スタンド中の人も指名できる）。'),
           li('お互いに相手の伏せた札から1枚ずつ選び、同時に交換します。'),
           li('指名された人は必ず「プレイ中」に戻ります（復活）。22以上のままなら、次の手番はシャッフルかスタンドしか選べません。'),
-          li('仕掛けた人は結果を確認して手番を終えます。22以上ならバースト。'),
+          li('仕掛けた人は結果を確認して手番を終えます。22以上になっても、次の手番でスタンドするまでプレイ中のままです。'),
         ]),
         el('h2', { text: '受け渡し' }),
         p('手番が替わるたびに目隠し画面になります。自分の名前のボタンを1秒長押しすると手札が出ます。他の人の画面は見ないでください。'),
@@ -469,7 +468,7 @@
     const av = Game.availableActions(G);
     const over = Game.total(p) > 21;
     let note = null;
-    if (over) note = av.shuffle ? '合計が22以上です。シャッフルで立て直すか、スタンド（バーストのまま）を選んでください。' : '合計が22以上で、シャッフル権もありません。スタンドしか選べません。';
+    if (over) note = av.shuffle ? '合計が22以上です。シャッフルで立て直すか、スタンド（バーストで確定）を選んでください。' : '合計が22以上で、シャッフル権もありません。スタンドしか選べません（バーストで確定）。';
     else if (G.deck.length === 0) note = '山札がなくなりました。スタンドかシャッフルのみです。';
     return el('main', { class: 'screen personal' }, [
       personalHeader('あなたの手番'),
@@ -492,7 +491,7 @@
     const me = G.current;
     if (!act({ type: 'hit', player: me })) return;
     const p = G.players[me];
-    ui.flash = { name: p.name, card: p.hand[p.hand.length - 1], hand: p.hand.slice(), bust: p.status === Game.BUST };
+    ui.flash = { name: p.name, card: p.hand[p.hand.length - 1], hand: p.hand.slice(), bust: Game.total(p) > 21, shuffleAvail: p.shuffleAvail };
     render();
     clearTimeout(flashTimer);
     flashTimer = setTimeout(conceal, FLASH_MS);
@@ -510,7 +509,8 @@
         el('p', { class: 'muted', text: '引いた札' }),
         cardEl(f.card, 'big'),
         handEl(f.hand),
-        el('div', { class: 'total' + (f.bust ? ' over' : '') }, ['合計 ', el('b', { text: totalText(f.hand) }), f.bust ? '　バースト' : '']),
+        el('div', { class: 'total' + (f.bust ? ' over' : '') }, ['合計 ', el('b', { text: totalText(f.hand) })]),
+        f.bust ? el('p', { class: 'note', text: '22以上です（他の人には見えません）。次の手番では' + (f.shuffleAvail ? 'シャッフルかスタンドを選べます。' : 'スタンドしか選べません。') }) : null,
         el('p', { class: 'muted small', text: 'まもなく目隠し画面に切り替わります（タップで今すぐ）' }),
       ]),
     ]);
@@ -535,7 +535,7 @@
     return el('main', { class: 'screen personal' }, [
       personalHeader('シャッフル：相手を選ぶ'),
       el('section', { class: 'mine compact' }, [handEl(G.players[me].hand), el('div', { class: 'total' }, ['合計 ', el('b', { text: totalText(G.players[me].hand) })])]),
-      el('p', { class: 'muted', text: '交換する相手を1人選んでください。スタンド中・バースト中の人も選べます。' }),
+      el('p', { class: 'muted', text: '交換する相手を1人選んでください。スタンド中の人も選べます。' }),
       el('ul', { class: 'targets' }, list),
       button('やめる', () => { ui.sub = null; render(); }, 'ghost'),
     ]);
@@ -593,16 +593,11 @@
     const t = Game.total(me);
     let verdict;
     let cls;
-    if (role === 'to') {
-      if (t > 21) { verdict = 'プレイ中（22以上）'; cls = 'over'; }
-      else if (r.revived) { verdict = '復活！ プレイ中に戻りました'; cls = 'revive'; }
-      else { verdict = 'プレイ中'; cls = 'ok'; }
-    } else {
-      if (me.status === Game.BUST) { verdict = 'バースト'; cls = 'over'; }
-      else { verdict = 'プレイ中'; cls = 'ok'; }
-    }
+    if (t > 21) { verdict = 'プレイ中（22以上）'; cls = 'over'; }
+    else if (role === 'to' && r.revived) { verdict = '復活！ プレイ中に戻りました'; cls = 'revive'; }
+    else { verdict = 'プレイ中'; cls = 'ok'; }
     let note = null;
-    if (role === 'to' && t > 21) note = me.shuffleAvail ? '次の手番では、シャッフルかスタンドを選べます（ヒットはできません）。' : '次の手番では、スタンドしか選べません。';
+    if (t > 21) note = '22以上は他の人には見えません。' + (me.shuffleAvail ? '次の手番では、シャッフルかスタンドを選べます（ヒットはできません）。' : '次の手番では、スタンドしか選べません。');
     return el('main', { class: 'screen personal' }, [
       personalHeader('シャッフルの結果'),
       el('p', { class: 'muted', text: `${G.players[otherIdx].name} さんとの交換` }),

@@ -73,13 +73,21 @@ test('21 ちょうどでも自動スタンドしない', () => {
   assert.equal(s.players[0].status, 'playing');
 });
 
-test('ヒットで 22 以上はバースト、手番は来ない', () => {
+test('ヒットで 22 以上：他の人にはプレイ中に見え、手番は来るがヒット不可。スタンドでバースト確定', () => {
   let s = newGame([['KS', '9S'], ['4S', '5S'], ['2H', '3H']], '5C 2C 2D');
   s = act(s, { type: 'hit', player: 0 });
-  assert.equal(s.players[0].status, 'bust');
+  assert.equal(Game.total(s.players[0]), 24);
+  assert.equal(Game.publicStatusLabel(s.players[0]), 'プレイ中');
+  assert.ok(!s.log.some((t) => t.includes('バースト')), 'ログにバーストが出ない');
   s = act(s, { type: 'hit', player: 1 });
   s = act(s, { type: 'hit', player: 2 });
-  assert.equal(s.current, 1);
+  assert.equal(s.current, 0, '22以上でも手番は来る');
+  assert.equal(Game.availableActions(s).hit, false);
+  assert.equal(Game.availableActions(s).shuffle, true);
+  s = act(s, { type: 'stand', player: 0 });
+  assert.equal(s.players[0].status, 'bust');
+  assert.equal(Game.publicStatusLabel(s.players[0]), 'スタンド', '公開表示はスタンド');
+  assert.equal(s.log[s.log.length - 1], 'P0さんがスタンド');
 });
 
 test('最初の手番はラウンドごとに1席ずつずれる', () => {
@@ -119,7 +127,13 @@ test('バースト中の人を指名：22以上のままならプレイ中だが
   // P0: K 9, ヒットで K → バースト。P1: 5 4
   let s = newGame([['KS', '9S'], ['5H', '4H']], 'KC 2C 2D');
   s = act(s, { type: 'hit', player: 0 });
+  s = act(s, { type: 'stand', player: 1 }); // P1 スタンド
+  s = act(s, { type: 'stand', player: 0 }); // P0 22以上でスタンド → バースト確定
   assert.equal(s.players[0].status, 'bust');
+  assert.equal(s.phase, 'roundEnd');
+  // 別の展開：P0 がバーストのまま待っている間に P1 が P0 を指名
+  s = newGame([['KS', '9S'], ['5H', '4H']], 'KC 2C 2D');
+  s = act(s, { type: 'hit', player: 0 });
   // P1 が P0 を指名。P1 は P0 の KC(index2) を取り、P0 は P1 の 4H(index1) を取る → P0 = K 9 4 = 23
   s = doShuffle(s, 1, 0, 2, 1);
   assert.equal(s.players[0].status, 'playing');
@@ -134,7 +148,7 @@ test('バースト中の人を指名：22以上のままならプレイ中だが
   assert.equal(s.players[0].status, 'bust');
 });
 
-test('プレイ中の人を指名：仕掛け人は交換後 22 以上ならバースト、21 以下ならプレイ中', () => {
+test('プレイ中の人を指名：仕掛け人は交換後 22 以上でもプレイ中（次はスタンドのみ）', () => {
   // P0: K 9 (19), P1: K Q (20)
   let s = newGame([['KS', '9S'], ['KH', 'QH']], '2C 3C');
   // P0 が P1 の QH(index1) を取り、P1 は P0 の 9S(index1) を取る → P0 = K Q = 20, P1 = K 9 = 19
@@ -149,9 +163,13 @@ test('プレイ中の人を指名：仕掛け人は交換後 22 以上ならバ�
   t = act(t, { type: 'stand', player: 1 });
   // P0 が P1 の KH を取り、P1 は P0 の A を取る → P0 = K 9 K = 29
   t = doShuffle(t, 0, 1, 0, 2);
-  assert.equal(t.players[0].status, 'bust');
+  assert.equal(Game.total(t.players[0]), 29);
+  assert.equal(t.players[0].status, 'playing', '公開上はプレイ中のまま');
   assert.equal(t.players[1].status, 'playing', 'スタンドから復活');
   assert.equal(t.current, 1);
+  t = act(t, { type: 'stand', player: 1 });
+  assert.equal(t.current, 0);
+  assert.deepEqual(Game.availableActions(t), { hit: false, stand: true, shuffle: false }, 'スタンドのみ');
 });
 
 test('シャッフル権は1ラウンド1回。復活しても回復せず、次のラウンドで戻る', () => {
@@ -201,8 +219,10 @@ test('通常の同点は同順位、バーストは0点', () => {
   let s = newGame([['KS', '9S'], ['KH', '9H'], ['KD', '5D'], ['KC', '2C']], 'QC 2D');
   s = act(s, { type: 'stand', player: 0 });
   s = act(s, { type: 'stand', player: 1 });
-  s = act(s, { type: 'hit', player: 2 }); // K5Q = 25 バースト
+  s = act(s, { type: 'hit', player: 2 }); // K5Q = 25
   s = act(s, { type: 'stand', player: 3 });
+  s = act(s, { type: 'stand', player: 2 }); // バースト確定
+  assert.equal(s.phase, 'roundEnd');
   const e = s.result.entries;
   assert.deepEqual(e.map((x) => x.rank), [1, 1, null, 3]);
   assert.deepEqual(e.map((x) => x.points), [3, 3, 0, 1]);
@@ -212,6 +232,9 @@ test('全員バーストなら勝者なし', () => {
   let s = newGame([['KS', '9S'], ['KH', '9H']], 'KC KD');
   s = act(s, { type: 'hit', player: 0 });
   s = act(s, { type: 'hit', player: 1 });
+  assert.equal(s.phase, 'turn', '22以上でもすぐには終わらない');
+  s = act(s, { type: 'stand', player: 0 });
+  s = act(s, { type: 'stand', player: 1 });
   assert.equal(s.phase, 'roundEnd');
   assert.equal(s.result.allBust, true);
   assert.deepEqual(s.result.winners, []);
@@ -300,6 +323,11 @@ test('ランダムに遊んでもラウンドは必ず終わり、カードは52
       s = act(s, a);
       const count = s.deck.length + s.players.reduce((n, p) => n + p.hand.length, 0);
       assert.equal(count, 52);
+      if (s.phase !== 'roundEnd') {
+        // ラウンド中、公開情報（ログ・状態表示）にバーストや22以上が漏れない
+        assert.ok(!s.log.some((t) => /バースト|22/.test(t)), 'ログに漏れない: ' + s.log.join(' / '));
+        for (const p of s.players) assert.ok(['プレイ中', 'スタンド'].includes(Game.publicStatusLabel(p)));
+      }
     }
     for (const p of s.players) {
       if (Game.total(p) > 21) assert.equal(p.status, 'bust');

@@ -170,12 +170,9 @@
         const n = clone(s);
         const p = n.players[n.current];
         p.hand.push(n.deck.shift());
-        if (total(p) > 21) {
-          p.status = BUST; // R-09
-          addLog(n, `${p.name}さんがヒット → バースト`);
-        } else {
-          addLog(n, `${p.name}さんがヒット（${p.hand.length}枚）`);
-        }
+        // 22以上になってもプレイ中のまま（他の人にバーストを悟らせない）。
+        // 次の手番ではヒットできず、シャッフルかスタンドのみ。勝敗はラウンドの最後に決める（R-09）
+        addLog(n, `${p.name}さんがヒット（${p.hand.length}枚）`);
         advance(n, n.current); // R-08
         return n;
       }
@@ -183,13 +180,9 @@
         if (s.phase !== 'turn' || action.player !== s.current) return state;
         const n = clone(s);
         const p = n.players[n.current];
-        if (total(p) > 21) {
-          p.status = BUST; // S-09：22以上で手番が来た人はスタンド＝バーストのまま終わる
-          addLog(n, `${p.name}さんがスタンド（バースト）`);
-        } else {
-          p.status = STAND;
-          addLog(n, `${p.name}さんがスタンド`);
-        }
+        // 22以上でスタンドした人はバーストで確定。ただし公開表示は「スタンド」のまま
+        p.status = total(p) > 21 ? BUST : STAND;
+        addLog(n, `${p.name}さんがスタンド`);
         advance(n, n.current);
         return n;
       }
@@ -224,8 +217,8 @@
         const prevTo = pt.status;
         // S-09：指名相手は必ずプレイ中（22以上でもプレイ中。次の手番はシャッフルかスタンドのみ）
         pt.status = PLAYING;
-        // S-10：仕掛け人は交換後の手札で判定
-        pf.status = total(pf) > 21 ? BUST : PLAYING;
+        // S-10：仕掛け人もプレイ中のまま。22以上なら次の手番はスタンドのみ（シャッフル権は使用済み）
+        pf.status = PLAYING;
         const rec = {
           from, to, fromGave, toGave,
           prevFrom, prevTo,
@@ -236,7 +229,7 @@
         n.shuffle.result = rec;
         n.history.push(rec);
         n.phase = 'shuffleOppResult';
-        addLog(n, `シャッフル完了 → ${pf.name}: ${statusLabel(pf)}／${pt.name}: ${statusLabel(pt)}${rec.revived ? '（復活）' : ''}`);
+        addLog(n, `シャッフル完了${rec.revived ? ` → ${pt.name}さんがプレイ中に復活` : ''}`);
         return n;
       }
       case 'ackShuffle': {
@@ -278,10 +271,20 @@
     }
   }
 
+  /** 本人だけが見る状態 */
   function statusLabel(p) {
     if (p.status === PLAYING) return total(p) > 21 ? 'プレイ中（22以上）' : 'プレイ中';
     if (p.status === STAND) return 'スタンド';
     return 'バースト';
+  }
+
+  /** 全員が見てよい状態。バーストは「スタンド」、22以上のプレイ中は「プレイ中」と区別しない */
+  function publicStatus(p) {
+    return p.status === PLAYING ? PLAYING : STAND;
+  }
+
+  function publicStatusLabel(p) {
+    return publicStatus(p) === PLAYING ? 'プレイ中' : 'スタンド';
   }
 
   /** localStorage から読んだ状態の最低限の検査 */
@@ -293,6 +296,6 @@
   return {
     PLAYING, STAND, BUST, MIN_PLAYERS, MAX_PLAYERS,
     createGame, startRound, apply, holder, availableActions,
-    computeResult, matchWinners, statusLabel, total, isValidState,
+    computeResult, matchWinners, statusLabel, publicStatus, publicStatusLabel, total, isValidState,
   };
 });
