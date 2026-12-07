@@ -4,7 +4,7 @@
  *
  * 得点方式は2つ：
  *   points … 順位点（J-05）
- *   chips  … 全員100コインから。ラウンド開始時に各自ベットし、手番ごとにコール／レイズ／ドロップを選ぶ
+ *   chips  … 全員100コインから。ラウンド開始時に各自ベットし、手番ごとにチェック／コール／レイズ／ドロップを選ぶ
  */
 (function (root, factory) {
   const isNode = typeof module === 'object' && module.exports;
@@ -140,8 +140,8 @@
   }
 
   /**
-   * 手番のベット部分。raiseTo を省くとコール。
-   * 戻り値：ログ用の文字列（レイズ／コールの説明）、無効なら null
+   * 手番のベット部分。raiseTo を省くとコール（払う額が0ならチェック）。
+   * 戻り値：ログ用の文字列（チェック／コール／レイズの説明）、無効なら null
    */
   function applyBet(n, p, raiseTo) {
     if (!isChips(n)) return raiseTo == null ? '' : null;
@@ -156,7 +156,7 @@
     p.bet = target;
     n.level = target;
     if (raiseTo != null) return `${target}枚にレイズ`;
-    return pay > 0 ? `コール（+${pay}枚）` : '';
+    return pay > 0 ? `コール（+${pay}枚）` : 'チェック';
   }
 
   /* ---------- 手番の進行 ---------- */
@@ -220,7 +220,8 @@
     };
     if (isChips(s)) {
       const cap = betCap(s);
-      Object.assign(a, { betOnly: false, call: true, callCost: s.level - p.bet, raise: cap > s.level, raiseMin: s.level + 1, raiseMax: cap, drop: true });
+      // チェック：今の賭け額まで払い済みなら、追加なしで続けられる
+      Object.assign(a, { betOnly: false, check: s.level === p.bet, call: s.level > p.bet, callCost: s.level - p.bet, raise: cap > s.level, raiseMin: s.level + 1, raiseMax: cap, drop: true });
     }
     return a;
   }

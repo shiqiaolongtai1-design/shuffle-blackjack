@@ -539,3 +539,21 @@ test('チップ制：ランダムに遊んでもラウンドは終わり、コ�
     }
   }
 });
+
+test('チップ制：チェックは今の賭け額まで払い済みのときだけ。追加で払わずに続けられる', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '7H']], '2C 3C 4C'), [20, 10]);
+  let a = Game.availableActions(s);
+  assert.equal(a.check, true, '最高額をベットした P0 はチェックできる');
+  assert.equal(a.call, false);
+  s = act(s, { type: 'hit', player: 0 });
+  assert.equal(s.players[0].bet, 20);
+  assert.equal(s.players[0].coins, 80, '追加なし');
+  assert.equal(s.log[s.log.length - 1], 'P0さんがチェックしてヒット（3枚）');
+  a = Game.availableActions(s);
+  assert.equal(a.check, false, '10枚足りない P1 はチェックできない');
+  assert.equal(a.call, true);
+  assert.equal(a.callCost, 10);
+  s = act(s, { type: 'stand', player: 1 });
+  assert.equal(s.players[1].bet, 20, 'コールで差額を払う');
+  assert.equal(Game.availableActions(s).check, true, '全員そろったら P0 もまたチェックできる');
+});

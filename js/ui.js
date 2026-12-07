@@ -333,7 +333,9 @@
         el('h2', { text: 'チップ制' }),
         el('ul', null, [
           li(`全員${Game.START_COINS}枚のコインで始めます。ラウンドの最初に、自分の手札を見てから好きな枚数をベットします（最低1枚）。額は全員がベットし終えるまで伏せられます。`),
-          li('いちばん高いベットが「今の賭け額」。手番では、ヒット・スタンド・シャッフルと一緒に「コール（今の賭け額まで払う）」か「レイズ（賭け額を上げる）」を選びます。'),
+          li('いちばん高いベットが「今の賭け額」。手番では、ヒット・スタンド・シャッフルと一緒に賭け方を選びます。'),
+          li('チェック：追加で払わずに続ける。今の賭け額まで払い済みのときだけ選べます。'),
+          li('コール：今の賭け額との差を払う。レイズ：賭け額を上げる。'),
           li('ドロップ：そのラウンドを降ります。賭けたコインは戻りません。'),
           li('スタンドした後でもレイズで賭け額が上がったら、コールかドロップを選ぶ手番が回ってきます。'),
           li('賭け額の上限は、降りていない人のうち一番少ない「手持ち＋賭けた額」。誰でも必ずコールできます。'),
@@ -586,10 +588,10 @@
     ]);
   }
 
-  /** チップ制：手番の賭け方（コール／レイズ）。選んだ内容は ui.raiseTo に入る（null＝コール） */
+  /** チップ制：手番の賭け方（チェックかコール／レイズ）。選んだ内容は ui.raiseTo に入る（null＝チェックかコール） */
   function betPanel(av) {
     if (!chips()) return null;
-    const callLabel = av.callCost > 0 ? `コール（+${av.callCost}枚）` : 'コール（追加なし）';
+    const callLabel = callOrCheck(av.callCost);
     const summary = el('p', { class: 'bet-summary' });
     const show = () => {
       summary.textContent = ui.raiseTo == null ? `選択中：${callLabel}` : `選択中：${ui.raiseTo}枚にレイズ（+${ui.raiseTo - G.players[G.current].bet}枚）`;
@@ -670,6 +672,11 @@
     ]);
   }
 
+  /** 払う額がなければチェック、あればコール */
+  function callOrCheck(cost) {
+    return cost > 0 ? `コール（+${cost}枚）` : 'チェック（追加なし）';
+  }
+
   function withRaise(action) {
     if (chips() && ui.raiseTo != null) action.raiseTo = ui.raiseTo;
     return action;
@@ -722,7 +729,7 @@
         ]),
       ]);
     });
-    const raiseNote = chips() ? el('p', { class: 'bet-summary', text: ui.raiseTo == null ? `賭け方：コール（+${G.level - G.players[me].bet}枚）` : `賭け方：${ui.raiseTo}枚にレイズ` }) : null;
+    const raiseNote = chips() ? el('p', { class: 'bet-summary', text: ui.raiseTo == null ? `賭け方：${callOrCheck(G.level - G.players[me].bet)}` : `賭け方：${ui.raiseTo}枚にレイズ` }) : null;
     return el('main', { class: 'screen personal' }, [
       personalHeader('シャッフル：相手を選ぶ'),
       myHandSection(G.players[me], null, true),
