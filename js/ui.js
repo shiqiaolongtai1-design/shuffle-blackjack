@@ -76,7 +76,32 @@
   }
 
   function shuffleChip(p) {
-    return el('span', { class: 'chip ' + (p.shuffleAvail ? 'sh-on' : 'sh-off'), text: p.shuffleAvail ? 'シャッフル権あり' : 'シャッフル済' });
+    const n = p.shufflesLeft;
+    return el('span', { class: 'chip ' + (n > 0 ? 'sh-on' : 'sh-off'), text: n > 0 ? 'シャッフル残り' + n : 'シャッフル済' });
+  }
+
+  const chips = () => G && G.mode === 'chips';
+
+  /** マッチの得点表示：ポイント制は点、チップ制は手持ちコイン */
+  function valueText(p) {
+    if (!chips()) return p.score + '点';
+    // ベット中は額を伏せるため、ベット前の手持ちを出す
+    return (G.phase === 'bet' ? p.coins + p.bet : p.coins) + '枚';
+  }
+
+  /** チップ制：賭けている額（ラウンド開始のベット中は、終わるまで額を伏せる） */
+  function betChip(p) {
+    if (!chips() || p.status === Game.OUT) return null;
+    if (G.phase === 'bet') return el('span', { class: 'chip bet', text: p.bet > 0 ? 'ベット済' : 'ベット待ち' });
+    if (G.phase === 'roundEnd' || G.phase === 'matchEnd') return null;
+    return el('span', { class: 'chip bet', text: '賭け ' + p.bet + '枚' });
+  }
+
+  /** チップ制：場と今の賭け額 */
+  function potBar() {
+    if (!chips() || G.phase === 'roundEnd' || G.phase === 'matchEnd') return null;
+    if (G.phase === 'bet') return el('p', { class: 'potbar', text: 'ベット中（額は全員がベットし終えると公開）' });
+    return el('p', { class: 'potbar' }, ['場 ', el('b', { text: Game.pot(G) + '枚' }), '　今の賭け額 ', el('b', { text: G.level + '枚' })]);
   }
 
   function miniBacks(n) {
@@ -93,8 +118,8 @@
       if (o.exclude === i) return null;
       return el('li', { class: 'prow' + (o.highlight === i ? ' hl' : '') }, [
         el('div', { class: 'pname' }, [el('span', { class: 'seat', text: String(i + 1) }), p.name]),
-        el('div', { class: 'pinfo' }, [miniBacks(p.hand.length), statusChip(p), shuffleChip(p)]),
-        o.scores ? el('div', { class: 'pscore', text: p.score + '点' }) : null,
+        el('div', { class: 'pinfo' }, [miniBacks(p.hand.length), statusChip(p), p.status === Game.OUT ? null : shuffleChip(p), betChip(p)]),
+        o.scores ? el('div', { class: 'pscore', text: valueText(p) }) : null,
       ]);
     });
     return el('ul', { class: 'ptable' }, rows);
@@ -131,6 +156,7 @@
     ui.target = null;
     ui.perm = null;
     ui.flash = null;
+    ui.raiseTo = null;
     render();
   }
 
@@ -190,12 +216,12 @@
       ]),
     ];
     if (saved) {
-      const phaseText = saved.phase === 'matchEnd' ? 'マッチ終了' : `ラウンド ${saved.round} / ${saved.rounds}`;
+      const phaseText = (saved.mode === 'chips' ? 'チップ制・' : 'ポイント制・') + (saved.phase === 'matchEnd' ? 'マッチ終了' : `ラウンド ${saved.round} / ${saved.rounds}`);
       children.push(
         el('section', { class: 'panel' }, [
           el('h2', { text: '途中のゲーム' }),
           el('p', { class: 'muted', text: phaseText }),
-          el('ul', { class: 'summary' }, saved.players.map((p) => el('li', null, [el('span', { text: p.name }), el('b', { text: p.score + '点' })]))),
+          el('ul', { class: 'summary' }, saved.players.map((p) => el('li', null, [el('span', { text: p.name }), el('b', { text: saved.mode === 'chips' ? p.coins + '枚' : p.score + '点' })]))),
           button('続きから', () => {
             ui.screen = 'game';
             conceal();
@@ -242,10 +268,21 @@
     };
     countSel.addEventListener('change', drawNames);
     drawNames();
-    const roundsInput = el('input', { type: 'number', id: 'rounds', min: 1, max: 20, value: 5, inputmode: 'numeric' });
+    const roundsInput = el('input', { type: 'number', id: 'rounds', min: 1, max: 20, value: (G && G.rounds) || 5, inputmode: 'numeric' });
+    const prevMode = (G && G.mode) || 'points';
+    const modeBox = el('div', { class: 'seg', role: 'radiogroup' }, [
+      ['points', 'ポイント制', '順位で 3・2・1 点'],
+      ['chips', 'チップ制', `${Game.START_COINS}枚から賭け合う`],
+    ].map(([v, label, sub]) => el('label', { class: 'seg-opt' }, [
+      el('input', { type: 'radio', name: 'mode', value: v, checked: v === prevMode }),
+      el('span', { class: 'seg-label' }, [el('b', { text: label }), el('small', { text: sub })]),
+    ])));
+    const shufflesSel = el('select', { id: 'shuffles' }, [1, 2, 3, 4, 5].map((n) => el('option', { value: n, selected: n === ((G && G.shufflesPerRound) || 1), text: n + '回' })));
     form.append(
       el('label', { class: 'field' }, [el('span', { text: '人数' }), countSel]),
       el('div', { class: 'field' }, [el('span', { text: '名前（入力順＝席順）' }), namesBox]),
+      el('div', { class: 'field' }, [el('span', { text: '得点方式' }), modeBox]),
+      el('label', { class: 'field' }, [el('span', { text: '1ラウンドにシャッフルできる回数（1人あたり）' }), shufflesSel]),
       el('label', { class: 'field' }, [el('span', { text: 'ラウンド数' }), roundsInput]),
       button('開始', null, 'primary submit')
     );
@@ -253,7 +290,8 @@
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const names = Array.from(namesBox.querySelectorAll('input')).map((i) => i.value);
-      G = Game.createGame({ names, rounds: roundsInput.value });
+      const mode = (form.querySelector('input[name=mode]:checked') || {}).value;
+      G = Game.createGame({ names, rounds: roundsInput.value, mode, shufflesPerRound: shufflesSel.value });
       Storage.save(G);
       ui.screen = 'game';
       conceal();
@@ -281,7 +319,7 @@
           li('他の人に見えるのは「プレイ中」か「スタンド」かだけ。バーストしているかどうかはラウンドの結果まで分かりません。'),
           li('21ちょうどでも自動ではスタンドしません。'),
         ]),
-        el('h2', { text: 'シャッフル（1ラウンド1回）' }),
+        el('h2', { text: 'シャッフル（1ラウンドの回数は作成時に1〜5回で設定）' }),
         el('ul', null, [
           li('手番中に、自分以外の誰か1人を指名します（スタンド中の人も指名できる）。'),
           li('お互いに相手の伏せた札から1枚ずつ選び、同時に交換します。'),
@@ -290,8 +328,18 @@
         ]),
         el('h2', { text: '受け渡し' }),
         p('手番が替わるたびに目隠し画面になります。自分の名前のボタンを1秒長押しすると手札が出ます。他の人の画面は見ないでください。'),
-        el('h2', { text: '得点' }),
+        el('h2', { text: '得点（ポイント制）' }),
         p('プレイ中の人がいなくなったらラウンド終了。1位3点・2位2点・3位1点・それ以外とバーストは0点。同順位は同じ点。2枚で21（ナチュラル）は同点の21より上で、ナチュラルで1位なら+1点。規定ラウンドの合計点で優勝を決めます。'),
+        el('h2', { text: 'チップ制' }),
+        el('ul', null, [
+          li(`全員${Game.START_COINS}枚のコインで始めます。ラウンドの最初に、自分の手札を見てから好きな枚数をベットします（最低1枚）。額は全員がベットし終えるまで伏せられます。`),
+          li('いちばん高いベットが「今の賭け額」。手番では、ヒット・スタンド・シャッフルと一緒に「コール（今の賭け額まで払う）」か「レイズ（賭け額を上げる）」を選びます。'),
+          li('ドロップ：そのラウンドを降ります。賭けたコインは戻りません。'),
+          li('スタンドした後でもレイズで賭け額が上がったら、コールかドロップを選ぶ手番が回ってきます。'),
+          li('賭け額の上限は、降りていない人のうち一番少ない「手持ち＋賭けた額」。誰でも必ずコールできます。'),
+          li('ラウンドの1位が場のコインを全部取ります（同点は山分け）。他の全員がドロップしたら残った1人が取ります。勝者がいなければ全員に返します。'),
+          li('コインがなくなった人は脱落。規定ラウンドが終わるか、コインが残っている人が1人になったらマッチ終了。コインが一番多い人が優勝です。'),
+        ]),
       ]),
     ]);
   }
@@ -302,9 +350,12 @@
     const name = holderName();
     let headline;
     let sub = null;
-    if (G.phase === 'turn') {
-      headline = `${name} さんの番です`;
+    if (G.phase === 'bet') {
+      headline = `${name} さんのベットです`;
       sub = '端末を渡してください';
+    } else if (G.phase === 'turn') {
+      headline = `${name} さんの番です`;
+      sub = Game.isBetOnlyTurn(G) ? 'レイズがありました。コールかドロップを選んでください' : '端末を渡してください';
     } else if (G.phase === 'shuffleOpp') {
       const from = G.players[G.shuffle.from].name;
       headline = `${name} さんに渡してください`;
@@ -331,6 +382,7 @@
           render();
         }),
       ]),
+      potBar(),
       playersTable({ highlight: h, scores: true }),
       logPanel(),
     ]);
@@ -379,35 +431,51 @@
       el('header', { class: 'bar' }, [el('span', { class: 'round', text: `ラウンド ${G.round} / ${G.rounds}` })]),
       el('section', { class: 'handoff' }, [
         el('h1', { text: 'ラウンド終了' }),
-        el('p', { class: 'muted', text: 'プレイ中の人がいなくなりました。全員で結果を見ましょう。' }),
+        el('p', { class: 'muted', text: G.result && G.result.byDrop ? '他の全員がドロップしました。全員で結果を見ましょう。' : 'プレイ中の人がいなくなりました。全員で結果を見ましょう。' }),
         button('結果を見る', () => { ui.revealed = true; render(); }, 'primary'),
       ]),
       playersTable({ scores: true }),
     ]);
   }
 
+  function resultBadge(e) {
+    if (e.out) return '脱落';
+    if (e.dropped) return 'ドロップ';
+    if (e.bust) return 'バースト';
+    return e.rank + '位';
+  }
+
   function renderRoundEnd() {
     const r = G.result;
-    const order = r.entries.slice().sort((a, b) => {
-      if (a.bust !== b.bust) return a.bust ? 1 : -1;
-      return (a.rank || 99) - (b.rank || 99) || a.player - b.player;
-    });
-    const last = G.round >= G.rounds;
+    const weight = (e) => (e.out ? 3 : e.dropped ? 2 : e.bust ? 1 : 0);
+    const order = r.entries.slice().sort((a, b) => weight(a) - weight(b) || (a.rank || 99) - (b.rank || 99) || a.player - b.player);
+    const last = Game.isMatchOver(G);
+    let banner = null;
+    if (chips()) {
+      if (r.refunded) banner = `勝者なし：場の ${r.pot}枚 は全員に返しました`;
+      else banner = `場 ${r.pot}枚 → ${r.winners.map((i) => G.players[i].name).join('・')} さん${r.byDrop ? '（他の全員がドロップ）' : ''}`;
+    } else if (r.allBust) banner = '全員バースト：勝者なし';
     return el('main', { class: 'screen shared result' }, [
       el('header', { class: 'bar' }, [el('h1', { text: `ラウンド ${G.round} の結果` })]),
-      r.allBust ? el('p', { class: 'banner', text: '全員バースト：勝者なし' }) : null,
-      el('ul', { class: 'results' }, order.map((e) => {
+      banner ? el('p', { class: 'banner', text: banner }) : null,
+      el('ul', { class: 'results' }, order.filter((e) => !e.out).map((e) => {
         const p = G.players[e.player];
-        return el('li', { class: 'res' + (e.rank === 1 ? ' win' : '') + (e.bust ? ' bust' : '') }, [
+        const win = r.winners.includes(e.player);
+        let gain;
+        if (chips()) {
+          const net = e.payout - e.bet;
+          gain = `賭け ${e.bet}枚 → ${net > 0 ? '+' : ''}${net}枚`;
+        } else gain = '+' + e.points + '点' + (e.bonus ? '（ナチュラル+1含む）' : '');
+        return el('li', { class: 'res' + (win ? ' win' : '') + (e.bust || e.dropped ? ' bust' : '') }, [
           el('div', { class: 'res-head' }, [
-            el('span', { class: 'rank-badge', text: e.bust ? 'バースト' : e.rank + '位' }),
+            el('span', { class: 'rank-badge', text: resultBadge(e) }),
             el('b', { text: p.name }),
             el('span', { class: 'res-total', text: '合計 ' + e.total + (e.natural ? '（ナチュラル）' : '') }),
           ]),
           handEl(p.hand),
           el('div', { class: 'res-points' }, [
-            el('span', { text: '+' + e.points + '点' + (e.bonus ? '（ナチュラル+1含む）' : '') }),
-            el('span', { class: 'muted', text: '累計 ' + p.score + '点' }),
+            el('span', { text: gain }),
+            el('span', { class: 'muted', text: (chips() ? '手持ち ' : '累計 ') + valueText(p) }),
           ]),
         ]);
       })),
@@ -431,14 +499,15 @@
 
   function renderMatchEnd() {
     const winners = Game.matchWinners(G);
-    const ranked = G.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score || a.i - b.i);
+    const ranked = G.players.map((p, i) => ({ p, i })).sort((a, b) => Game.matchValue(G, b.p) - Game.matchValue(G, a.p) || a.i - b.i);
     return el('main', { class: 'screen shared result' }, [
       el('header', { class: 'bar' }, [el('h1', { text: 'マッチ結果' })]),
       el('section', { class: 'champion' }, [
         el('div', { class: 'trophy', 'aria-hidden': 'true', text: '🏆' }),
         el('h2', { text: '優勝 ' + winners.map((i) => G.players[i].name).join('・') + ' さん' }),
+        chips() ? el('p', { class: 'muted', text: `${G.round}ラウンドで終了` }) : null,
       ]),
-      el('ul', { class: 'summary big' }, ranked.map(({ p, i }) => el('li', { class: winners.includes(i) ? 'win' : '' }, [el('span', { text: p.name }), el('b', { text: p.score + '点' })]))),
+      el('ul', { class: 'summary big' }, ranked.map(({ p, i }) => el('li', { class: winners.includes(i) ? 'win' : '' }, [el('span', { text: p.name }), el('b', { text: valueText(p) })]))),
       el('div', { class: 'stack' }, [
         button('同じメンバーでもう一度', () => { if (act({ type: 'rematch' })) conceal(); }, 'primary'),
         button('終了', () => {
@@ -462,43 +531,163 @@
     ]);
   }
 
+  /** 枚数を選ぶつまみ。画面全体を描き直さずに値だけ更新する */
+  function stepper(initial, min, max, onChange) {
+    let v = Math.max(min, Math.min(max, initial));
+    const out = el('output', { class: 'step-value', text: v + '枚' });
+    const set = (x) => {
+      v = Math.max(min, Math.min(max, x));
+      out.textContent = v + '枚';
+      onChange(v);
+    };
+    const b = (label, fn) => el('button', { class: 'step-btn', type: 'button', onclick: fn }, label);
+    const wrap = el('div', { class: 'stepper' }, [
+      b('−10', () => set(v - 10)), b('−1', () => set(v - 1)), out, b('+1', () => set(v + 1)), b('+10', () => set(v + 10)),
+    ]);
+    const row = el('div', { class: 'step-row' }, [wrap, el('div', { class: 'step-quick' }, [
+      b('最低 ' + min, () => set(min)), b('上限 ' + max, () => set(max)),
+    ])]);
+    onChange(v);
+    return row;
+  }
+
+  function myHandSection(p, note, compact) {
+    const over = Game.total(p) > 21;
+    return el('section', { class: 'mine' + (compact ? ' compact' : '') }, [
+      handEl(p.hand),
+      el('div', { class: 'total' + (over ? ' over' : '') }, ['合計 ', el('b', { text: totalText(p.hand) })]),
+      note ? el('p', { class: 'note', text: note }) : null,
+    ]);
+  }
+
+  function walletLine(p) {
+    return el('p', { class: 'wallet' }, ['手持ち ', el('b', { text: p.coins + '枚' }), '　賭けている額 ', el('b', { text: p.bet + '枚' })]);
+  }
+
+  /** チップ制：ラウンド開始時のベット */
+  function renderBet() {
+    const me = G.current;
+    const p = G.players[me];
+    const cap = Game.betCap(G);
+    let amount = 1;
+    const go = button('', () => {
+      if (act({ type: 'bet', player: me, amount })) conceal();
+    }, 'primary');
+    const pick = stepper(Math.min(10, cap), 1, cap, (v) => { amount = v; go.textContent = v + '枚ベットする'; });
+    return el('main', { class: 'screen personal' }, [
+      personalHeader('ベットする'),
+      myHandSection(p, null),
+      walletLine(p),
+      el('p', { class: 'muted', text: `好きな枚数を賭けてください（1〜${cap}枚）。上限は、一番コインが少ない人の手持ちです。額は全員がベットし終えるまで他の人には見えません。` }),
+      pick,
+      go,
+      el('h2', { class: 'section-title', text: '他のプレイヤー' }),
+      playersTable({ exclude: me, scores: true }),
+    ]);
+  }
+
+  /** チップ制：手番の賭け方（コール／レイズ）。選んだ内容は ui.raiseTo に入る（null＝コール） */
+  function betPanel(av) {
+    if (!chips()) return null;
+    const callLabel = av.callCost > 0 ? `コール（+${av.callCost}枚）` : 'コール（追加なし）';
+    const summary = el('p', { class: 'bet-summary' });
+    const show = () => {
+      summary.textContent = ui.raiseTo == null ? `選択中：${callLabel}` : `選択中：${ui.raiseTo}枚にレイズ（+${ui.raiseTo - G.players[G.current].bet}枚）`;
+    };
+    const raiseBox = el('div', { class: 'raise-box' + (ui.raiseTo == null ? ' hidden' : '') });
+    let stepVal = ui.raiseTo || av.raiseMin;
+    const callBtn = el('button', { class: 'seg-btn' + (ui.raiseTo == null ? ' on' : ''), type: 'button' }, callLabel);
+    const raiseBtn = el('button', { class: 'seg-btn' + (ui.raiseTo != null ? ' on' : ''), type: 'button', disabled: !av.raise }, av.raise ? 'レイズ' : 'レイズ（上限）');
+    callBtn.addEventListener('click', () => {
+      ui.raiseTo = null; callBtn.classList.add('on'); raiseBtn.classList.remove('on'); raiseBox.classList.add('hidden'); show();
+    });
+    raiseBtn.addEventListener('click', () => {
+      ui.raiseTo = stepVal; raiseBtn.classList.add('on'); callBtn.classList.remove('on'); raiseBox.classList.remove('hidden'); show();
+    });
+    if (av.raise) {
+      raiseBox.appendChild(el('p', { class: 'muted small', text: `賭け額を ${av.raiseMin}〜${av.raiseMax}枚 に上げます` }));
+      raiseBox.appendChild(stepper(stepVal, av.raiseMin, av.raiseMax, (v) => { stepVal = v; if (ui.raiseTo != null) { ui.raiseTo = v; show(); } }));
+    }
+    show();
+    return el('section', { class: 'betpanel' }, [
+      el('p', { class: 'potbar' }, ['場 ', el('b', { text: Game.pot(G) + '枚' }), '　今の賭け額 ', el('b', { text: G.level + '枚' })]),
+      walletLine(G.players[G.current]),
+      el('div', { class: 'seg2' }, [callBtn, raiseBtn]),
+      raiseBox,
+      summary,
+      el('p', { class: 'muted small', text: '賭け方を選んでから、下のヒット・スタンド・シャッフルを押してください。' }),
+    ]);
+  }
+
+  function dropButton() {
+    const me = G.current;
+    const p = G.players[me];
+    return button('ドロップ（降りる）', () => {
+      confirmDialog(`このラウンドを降ります。賭けた ${p.bet}枚 は戻りません。よろしいですか？`, 'ドロップする', () => {
+        if (act({ type: 'drop', player: me })) conceal();
+      });
+    }, 'danger');
+  }
+
   function renderTurn() {
     const me = G.current;
     const p = G.players[me];
     const av = Game.availableActions(G);
+    if (av.betOnly) return renderBetOnly(av);
     const over = Game.total(p) > 21;
     let note = null;
-    if (over) note = av.shuffle ? '合計が22以上です。シャッフルで立て直すか、スタンド（バーストで確定）を選んでください。' : '合計が22以上で、シャッフル権もありません。スタンドしか選べません（バーストで確定）。';
+    if (over) note = av.shuffle ? '合計が22以上です。シャッフルで立て直すか、スタンド（バーストで確定）を選んでください。' : '合計が22以上で、シャッフルも残っていません。スタンドしか選べません（バーストで確定）。';
     else if (G.deck.length === 0) note = '山札がなくなりました。スタンドかシャッフルのみです。';
     return el('main', { class: 'screen personal' }, [
       personalHeader('あなたの手番'),
-      el('section', { class: 'mine' }, [
-        handEl(p.hand),
-        el('div', { class: 'total' + (over ? ' over' : '') }, ['合計 ', el('b', { text: totalText(p.hand) })]),
-        note ? el('p', { class: 'note', text: note }) : null,
-      ]),
+      myHandSection(p, note),
+      betPanel(av),
       el('div', { class: 'actions' }, [
         button('ヒット', onHit, 'primary', !av.hit),
         button('スタンド', onStand, '', !av.stand),
-        button(p.shuffleAvail ? 'シャッフル（残り1回）' : 'シャッフル（使用済み）', () => { ui.sub = 'target'; render(); }, 'accent', !av.shuffle),
+        button(p.shufflesLeft > 0 ? `シャッフル（残り${p.shufflesLeft}回）` : 'シャッフル（使用済み）', () => { ui.sub = 'target'; render(); }, 'accent', !av.shuffle),
       ]),
+      chips() ? dropButton() : null,
       el('h2', { class: 'section-title', text: '他のプレイヤー' }),
-      playersTable({ exclude: me }),
+      playersTable({ exclude: me, scores: chips() }),
     ]);
+  }
+
+  /** チップ制：スタンドした後にレイズされた人の手番 */
+  function renderBetOnly(av) {
+    const me = G.current;
+    const p = G.players[me];
+    return el('main', { class: 'screen personal' }, [
+      personalHeader('レイズへの対応'),
+      myHandSection(p, null, true),
+      el('p', { class: 'lead', text: `スタンドした後にレイズがあり、賭け額が ${G.level}枚 になりました。コールして勝負を続けるか、ドロップして降りるかを選んでください。` }),
+      el('p', { class: 'potbar' }, ['場 ', el('b', { text: Game.pot(G) + '枚' })]),
+      walletLine(p),
+      button(`コール（+${av.callCost}枚）`, () => { if (act({ type: 'call', player: me })) conceal(); }, 'primary'),
+      dropButton(),
+      el('h2', { class: 'section-title', text: '他のプレイヤー' }),
+      playersTable({ exclude: me, scores: true }),
+    ]);
+  }
+
+  function withRaise(action) {
+    if (chips() && ui.raiseTo != null) action.raiseTo = ui.raiseTo;
+    return action;
   }
 
   function onHit() {
     const me = G.current;
-    if (!act({ type: 'hit', player: me })) return;
+    if (!act(withRaise({ type: 'hit', player: me }))) return;
+    ui.raiseTo = null;
     const p = G.players[me];
-    ui.flash = { name: p.name, card: p.hand[p.hand.length - 1], hand: p.hand.slice(), bust: Game.total(p) > 21, shuffleAvail: p.shuffleAvail };
+    ui.flash = { name: p.name, card: p.hand[p.hand.length - 1], hand: p.hand.slice(), bust: Game.total(p) > 21, shufflesLeft: p.shufflesLeft };
     render();
     clearTimeout(flashTimer);
     flashTimer = setTimeout(conceal, FLASH_MS);
   }
 
   function onStand() {
-    if (act({ type: 'stand', player: G.current })) conceal();
+    if (act(withRaise({ type: 'stand', player: G.current }))) conceal();
   }
 
   function renderFlash() {
@@ -510,7 +699,7 @@
         cardEl(f.card, 'big'),
         handEl(f.hand),
         el('div', { class: 'total' + (f.bust ? ' over' : '') }, ['合計 ', el('b', { text: totalText(f.hand) })]),
-        f.bust ? el('p', { class: 'note', text: '22以上です（他の人には見えません）。次の手番では' + (f.shuffleAvail ? 'シャッフルかスタンドを選べます。' : 'スタンドしか選べません。') }) : null,
+        f.bust ? el('p', { class: 'note', text: '22以上です（他の人には見えません）。次の手番では' + (f.shufflesLeft > 0 ? 'シャッフルかスタンドを選べます。' : 'スタンドしか選べません。') }) : null,
         el('p', { class: 'muted small', text: 'まもなく目隠し画面に切り替わります（タップで今すぐ）' }),
       ]),
     ]);
@@ -518,8 +707,9 @@
 
   function renderTarget() {
     const me = G.current;
-    const list = G.players.map((p, i) => {
-      if (i === me) return null;
+    const targets = Game.shuffleTargets(G, me);
+    const list = targets.map((i) => {
+      const p = G.players[i];
       return el('li', null, [
         el('button', { class: 'target', type: 'button', onclick: () => {
           ui.target = i;
@@ -532,10 +722,12 @@
         ]),
       ]);
     });
+    const raiseNote = chips() ? el('p', { class: 'bet-summary', text: ui.raiseTo == null ? `賭け方：コール（+${G.level - G.players[me].bet}枚）` : `賭け方：${ui.raiseTo}枚にレイズ` }) : null;
     return el('main', { class: 'screen personal' }, [
       personalHeader('シャッフル：相手を選ぶ'),
-      el('section', { class: 'mine compact' }, [handEl(G.players[me].hand), el('div', { class: 'total' }, ['合計 ', el('b', { text: totalText(G.players[me].hand) })])]),
-      el('p', { class: 'muted', text: '交換する相手を1人選んでください。スタンド中の人も選べます。' }),
+      myHandSection(G.players[me], null, true),
+      raiseNote,
+      el('p', { class: 'muted', text: '交換する相手を1人選んでください。スタンド中の人も選べます' + (chips() ? '（ドロップした人は選べません）。' : '。') }),
       el('ul', { class: 'targets' }, list),
       button('やめる', () => { ui.sub = null; render(); }, 'ghost'),
     ]);
@@ -557,7 +749,7 @@
       personalHeader(`${t.name} さんの札から1枚選ぶ`),
       el('p', { class: 'muted', text: `${t.name} さんの手札を並べ替えて伏せています。1枚タップしてください。選んだあと、${t.name} さんもあなたの札から1枚選び、同時に交換します。` }),
       faceDownPicker(t.hand.length, ui.perm, (idx) => {
-        if (act({ type: 'shuffleStart', player: me, target: ui.target, index: idx })) conceal();
+        if (act(withRaise({ type: 'shuffleStart', player: me, target: ui.target, index: idx }))) conceal();
       }),
       el('section', { class: 'mine compact' }, [el('p', { class: 'muted small', text: 'あなたの手札' }), handEl(G.players[me].hand)]),
       button('← 相手を選び直す', () => { ui.sub = 'target'; render(); }, 'ghost'),
@@ -597,7 +789,7 @@
     else if (role === 'to' && r.revived) { verdict = '復活！ プレイ中に戻りました'; cls = 'revive'; }
     else { verdict = 'プレイ中'; cls = 'ok'; }
     let note = null;
-    if (t > 21) note = '22以上は他の人には見えません。' + (me.shuffleAvail ? '次の手番では、シャッフルかスタンドを選べます（ヒットはできません）。' : '次の手番では、スタンドしか選べません。');
+    if (t > 21) note = '22以上は他の人には見えません。' + (me.shufflesLeft > 0 ? '次の手番では、シャッフルかスタンドを選べます（ヒットはできません）。' : '次の手番では、スタンドしか選べません。');
     return el('main', { class: 'screen personal' }, [
       personalHeader('シャッフルの結果'),
       el('p', { class: 'muted', text: `${G.players[otherIdx].name} さんとの交換` }),
@@ -632,6 +824,7 @@
     else if (G.phase === 'roundEnd') view = ui.revealed ? renderRoundEnd() : renderRoundBlind();
     else if (G.phase === 'matchEnd') view = renderMatchEnd();
     else if (!ui.revealed) view = renderBlind();
+    else if (G.phase === 'bet') view = renderBet();
     else if (G.phase === 'turn') view = ui.sub === 'target' ? renderTarget() : ui.sub === 'pick' ? renderPickInit() : renderTurn();
     else if (G.phase === 'shuffleOpp') view = renderPickOpp();
     else if (G.phase === 'shuffleOppResult') view = renderShuffleResult('to');

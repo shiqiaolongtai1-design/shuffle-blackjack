@@ -16,7 +16,7 @@
     try {
       const raw = localStorage.getItem(KEY);
       if (!raw) return null;
-      const s = JSON.parse(raw);
+      const s = root.Game.migrate(JSON.parse(raw));
       return root.Game.isValidState(s) ? s : null;
     } catch (e) {
       return null;

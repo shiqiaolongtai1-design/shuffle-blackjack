@@ -120,7 +120,7 @@ test('スタンド中の人を指名：21以下なら復活、手番順どおり
   s = act(s, { type: 'ackShuffle', player: 2 });
   assert.equal(s.phase, 'turn');
   assert.equal(s.current, 0, '復活した P0 に手番が回る（P1 はスタンドで飛ばす）');
-  assert.equal(s.players[2].shuffleAvail, false);
+  assert.equal(s.players[2].shufflesLeft, 0);
 });
 
 test('バースト中の人を指名：22以上のままならプレイ中だがヒット不可、権利なしならスタンドのみ', () => {
@@ -175,15 +175,15 @@ test('プレイ中の人を指名：仕掛け人は交換後 22 以上でもプ�
 test('シャッフル権は1ラウンド1回。復活しても回復せず、次のラウンドで戻る', () => {
   let s = newGame([['2S', '3S'], ['2H', '3H']], '2C 3C 4C 5C', 2);
   s = doShuffle(s, 0, 1, 0, 0);
-  assert.equal(s.players[0].shuffleAvail, false);
+  assert.equal(s.players[0].shufflesLeft, 0);
   s = doShuffle(s, 1, 0, 0, 0); // P1 が P0 を指名
-  assert.equal(s.players[0].shuffleAvail, false, '指名されても回復しない');
+  assert.equal(s.players[0].shufflesLeft, 0, '指名されても回復しない');
   assert.equal(Game.apply(s, { type: 'shuffleStart', player: 0, target: 1, index: 0 }), s);
   s = act(s, { type: 'stand', player: 0 });
   s = act(s, { type: 'stand', player: 1 });
   s = act(s, { type: 'nextRound' });
-  assert.equal(s.players[0].shuffleAvail, true);
-  assert.equal(s.players[1].shuffleAvail, true);
+  assert.equal(s.players[0].shufflesLeft, 1);
+  assert.equal(s.players[1].shufflesLeft, 1);
 });
 
 test('最後のプレイ中の人がいなくなったら即結果、復活が起きたら続く', () => {
@@ -331,6 +331,211 @@ test('ランダムに遊んでもラウンドは必ず終わり、カードは52
     }
     for (const p of s.players) {
       if (Game.total(p) > 21) assert.equal(p.status, 'bust');
+    }
+  }
+});
+
+/* ---------- シャッフル回数の設定 ---------- */
+
+test('シャッフル回数は 1〜5 回で設定でき、毎ラウンドその回数に戻る', () => {
+  const g = (k) => Game.createGame({ names: ['a', 'b'], shufflesPerRound: k });
+  assert.equal(g(3).players[0].shufflesLeft, 3);
+  assert.equal(g(0).shufflesPerRound, 1, '下限 1');
+  assert.equal(g(9).shufflesPerRound, 5, '上限 5');
+  let s = Game.createGame({ names: ['P0', 'P1'], shufflesPerRound: 2, rounds: 2, deck: deckFor([['2S', '3S'], ['2H', '3H']], '4C 5C 6C') });
+  s = doShuffle(s, 0, 1, 0, 0);
+  s = doShuffle(s, 1, 0, 0, 0);
+  s = doShuffle(s, 0, 1, 0, 0);
+  assert.equal(s.players[0].shufflesLeft, 0);
+  assert.equal(s.players[1].shufflesLeft, 1);
+  s = act(s, { type: 'stand', player: 1 });
+  assert.equal(s.current, 0);
+  assert.equal(Game.availableActions(s).shuffle, false, '0 回の人は 3 回目ができない');
+  assert.equal(Game.apply(s, { type: 'shuffleStart', player: 0, target: 1, index: 0 }), s);
+  s = act(s, { type: 'stand', player: 0 });
+  s = act(s, { type: 'nextRound' });
+  assert.deepEqual(s.players.map((p) => p.shufflesLeft), [2, 2]);
+});
+
+/* ---------- チップ制 ---------- */
+
+function chipGame(hands, rest, opts = {}) {
+  return Game.createGame(Object.assign({ names: hands.map((_, i) => 'P' + i), rounds: 5, mode: 'chips', deck: deckFor(hands, rest) }, opts));
+}
+
+function betAll(s, amounts) {
+  for (const a of amounts) s = act(s, { type: 'bet', player: s.current, amount: a });
+  return s;
+}
+
+const coinsOf = (s) => s.players.map((p) => p.coins);
+const allCoins = (s) => s.players.reduce((n, p) => n + p.coins + p.bet, 0);
+
+test('チップ制：100コインで開始し、ラウンド開始時に全員がベットする（額は全員が終わるまで伏せる）', () => {
+  let s = chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']]);
+  assert.deepEqual(coinsOf(s), [100, 100, 100]);
+  assert.equal(s.phase, 'bet');
+  assert.equal(Game.holder(s), 0);
+  assert.equal(Game.apply(s, { type: 'hit', player: 0 }), s, 'ベット前はヒットできない');
+  assert.equal(Game.apply(s, { type: 'bet', player: 0, amount: 0 }), s, '最低 1 枚');
+  assert.equal(Game.apply(s, { type: 'bet', player: 0, amount: 101 }), s, '手持ちを超えられない');
+  s = act(s, { type: 'bet', player: 0, amount: 10 });
+  assert.ok(!s.log.some((t) => t.includes('10枚')), 'ベット中は額を出さない');
+  assert.equal(Game.apply(s, { type: 'bet', player: 0, amount: 5 }), s, '2 回ベットできない');
+  s = betAll(s, [30, 5]);
+  assert.equal(s.phase, 'turn');
+  assert.equal(s.level, 30, '最高額が今の賭け額');
+  assert.equal(Game.pot(s), 45);
+  assert.deepEqual(coinsOf(s), [90, 70, 95]);
+  assert.ok(s.log[s.log.length - 1].includes('P0 10枚'), 'ベット完了で公開');
+});
+
+test('チップ制：コールは今の賭け額まで払い、レイズは上げる。ヒット・スタンド・シャッフルと一緒に行う', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], '2C 3C 4C 5C'), [10, 30, 5]);
+  let a = Game.availableActions(s);
+  assert.equal(a.callCost, 20);
+  assert.equal(a.raiseMin, 31);
+  s = act(s, { type: 'stand', player: 0 }); // コールしてスタンド
+  assert.equal(s.players[0].bet, 30);
+  assert.equal(s.players[0].coins, 70);
+  assert.ok(s.log[s.log.length - 1].includes('コール（+20枚）してスタンド'));
+  assert.equal(Game.apply(s, { type: 'hit', player: 1, raiseTo: 30 }), s, '同額はレイズではない');
+  s = act(s, { type: 'hit', player: 1, raiseTo: 50 });
+  assert.equal(s.level, 50);
+  assert.equal(s.players[1].coins, 50);
+  s = act(s, { type: 'shuffleStart', player: 2, target: 1, index: 0 }); // コールしてシャッフル
+  assert.equal(s.players[2].bet, 50);
+  s = act(s, { type: 'shufflePick', player: 1, index: 0 });
+  s = act(s, { type: 'ackShuffle', player: 1 });
+  s = act(s, { type: 'ackShuffle', player: 2 });
+  // P0 はスタンド済みだがレイズされたので、コールかドロップの手番が来る
+  assert.equal(s.current, 0);
+  assert.equal(Game.isBetOnlyTurn(s), true);
+  a = Game.availableActions(s);
+  assert.equal(a.hit, false);
+  assert.equal(a.callCost, 20);
+  assert.equal(Game.apply(s, { type: 'stand', player: 0 }), s, 'ベットだけの手番ではスタンドできない');
+  s = act(s, { type: 'call', player: 0 });
+  assert.equal(s.players[0].bet, 50);
+  assert.equal(s.players[0].status, 'stand');
+  assert.equal(s.current, 1);
+  assert.equal(allCoins(s), 300, 'コインの合計は変わらない');
+});
+
+test('チップ制：レイズの上限は、降りていない人のうち一番少ない手持ち＋賭け額', () => {
+  let s = chipGame([['KS', '9S'], ['KH', '7H']], '2C 3C', { rounds: 3 });
+  s.players[1].coins = 40; // P1 だけ少ない
+  s = betAll(s, [10, 10]);
+  assert.equal(Game.betCap(s), 40);
+  assert.equal(Game.apply(s, { type: 'stand', player: 0, raiseTo: 41 }), s);
+  s = act(s, { type: 'stand', player: 0, raiseTo: 40 });
+  assert.equal(Game.availableActions(s).raise, false, '上限に達したらレイズ不可');
+  s = act(s, { type: 'stand', player: 1 });
+  assert.equal(s.players[1].coins, 0, '全額コール');
+  assert.equal(s.phase, 'roundEnd');
+});
+
+test('チップ制：ドロップで他の全員が降りたら、残った 1 人が場を取る（バーストしていても）', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], 'QC 3C'), [10, 10, 10]);
+  s = act(s, { type: 'hit', player: 0 }); // P0 = 29
+  s = act(s, { type: 'drop', player: 1 });
+  assert.equal(Game.publicStatusLabel(s.players[1]), 'ドロップ');
+  assert.equal(s.current, 2);
+  assert.ok(!Game.shuffleTargets(s, 2).includes(1), '降りた人は指名できない');
+  s = act(s, { type: 'drop', player: 2 });
+  assert.equal(s.phase, 'roundEnd');
+  assert.deepEqual(s.result.winners, [0]);
+  assert.equal(s.result.byDrop, true);
+  assert.deepEqual(coinsOf(s), [120, 90, 90]);
+});
+
+test('チップ制：勝者が場を取り、同点は山分け。全員バーストならベットを返す', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [10, 10, 10]);
+  for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
+  assert.deepEqual(s.result.winners, [0, 1]);
+  assert.deepEqual(s.result.entries.map((e) => e.payout), [15, 15, 0]);
+  assert.deepEqual(coinsOf(s), [105, 105, 90]);
+
+  // 割り切れない場は、ラウンドの最初の席に近い勝者から 1 枚ずつ
+  let u = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [5, 5, 5]);
+  u = act(u, { type: 'stand', player: 0, raiseTo: 6 });
+  u = act(u, { type: 'stand', player: 1 });
+  u = act(u, { type: 'drop', player: 2 });
+  assert.deepEqual(u.result.entries.map((e) => e.payout), [9, 8, 0], '17 枚を 2 人で');
+
+  let t = betAll(chipGame([['KS', '9S'], ['KH', '9H']], 'KC KD'), [20, 5]);
+  t = act(t, { type: 'hit', player: 0 });
+  t = act(t, { type: 'hit', player: 1 });
+  t = act(t, { type: 'stand', player: 0 });
+  t = act(t, { type: 'stand', player: 1 });
+  assert.equal(t.result.refunded, true);
+  assert.deepEqual(coinsOf(t), [100, 100], '全員に返却');
+});
+
+test('チップ制：コインがなくなった人は脱落し、1 人になったらマッチ終了。再戦で 100 枚に戻る', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], '2C 3C', { rounds: 10 }), [100, 100, 100]);
+  for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
+  assert.deepEqual(coinsOf(s), [300, 0, 0]);
+  assert.equal(Game.isMatchOver(s), true);
+  s = act(s, { type: 'nextRound' });
+  assert.equal(s.phase, 'matchEnd');
+  assert.deepEqual(Game.matchWinners(s), [0]);
+  s = act(s, { type: 'rematch' });
+  assert.deepEqual(coinsOf(s), [100, 100, 100]);
+  assert.equal(s.phase, 'bet');
+
+  let t = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], '2C 3C', { rounds: 10 }), [10, 100, 10]);
+  t = act(t, { type: 'stand', player: 0 }); // 100 枚までコール
+  t = act(t, { type: 'stand', player: 1 });
+  t = act(t, { type: 'drop', player: 2 });
+  assert.deepEqual(coinsOf(t), [210, 0, 90]);
+  t = act(t, { type: 'nextRound' });
+  assert.equal(t.players[1].status, 'out', 'P1 は脱落');
+  assert.equal(t.players[1].hand.length, 0, '札は配られない');
+  assert.equal(Game.publicStatusLabel(t.players[1]), '脱落');
+  assert.equal(Game.holder(t), 2, '脱落した人は飛ばしてベット');
+});
+
+test('古い保存データ（version 1）を読み込める', () => {
+  const v1 = { version: 1, rounds: 5, round: 1, players: [{ name: 'a', hand: [], status: 'playing', shuffleAvail: true, score: 3 }, { name: 'b', hand: [], status: 'stand', shuffleAvail: false, score: 0 }], deck: [], current: 0, phase: 'turn', shuffle: null, history: [], log: [], result: null };
+  const s = Game.migrate(v1);
+  assert.equal(Game.isValidState(s), true);
+  assert.equal(s.mode, 'points');
+  assert.deepEqual(s.players.map((p) => p.shufflesLeft), [1, 0]);
+});
+
+test('チップ制：ランダムに遊んでもラウンドは終わり、コインの合計は変わらず、バーストは漏れない', () => {
+  for (let g = 0; g < 300; g++) {
+    let s = Game.createGame({ names: ['a', 'b', 'c', 'd'], rounds: 3, mode: 'chips', shufflesPerRound: 1 + Deck.randomInt(5) });
+    let steps = 0;
+    while (s.phase !== 'matchEnd') {
+      assert.ok(++steps < 3000, '無限ループしない');
+      const h = Game.holder(s);
+      let a;
+      if (s.phase === 'roundEnd') a = { type: 'nextRound' };
+      else if (s.phase === 'bet') a = { type: 'bet', player: h, amount: 1 + Deck.randomInt(Game.betCap(s)) };
+      else if (s.phase === 'turn') {
+        const av = Game.availableActions(s);
+        const raiseTo = av.raise && Deck.randomInt(4) === 0 ? av.raiseMin + Deck.randomInt(av.raiseMax - av.raiseMin + 1) : undefined;
+        const r = Deck.randomInt(8);
+        if (av.betOnly) a = r === 0 ? { type: 'drop', player: h } : { type: 'call', player: h };
+        else if (r === 0) a = { type: 'drop', player: h };
+        else if (r <= 2 && av.shuffle) {
+          const ts = Game.shuffleTargets(s, h);
+          const target = ts[Deck.randomInt(ts.length)];
+          a = { type: 'shuffleStart', player: h, target, index: Deck.randomInt(s.players[target].hand.length), raiseTo };
+        } else if (r <= 5 && av.hit) a = { type: 'hit', player: h, raiseTo };
+        else a = { type: 'stand', player: h, raiseTo };
+      } else if (s.phase === 'shuffleOpp') {
+        a = { type: 'shufflePick', player: h, index: Deck.randomInt(s.players[s.shuffle.from].hand.length) };
+      } else a = { type: 'ackShuffle', player: h };
+      s = act(s, a);
+      assert.equal(allCoins(s), 400, 'コインの合計は 400 のまま');
+      assert.ok(s.players.every((p) => p.coins >= 0), 'マイナスにならない');
+      if (s.phase === 'turn' || s.phase === 'bet' || s.phase.startsWith('shuffle')) {
+        const start = s.log.map((t) => t.startsWith(`ラウンド${s.round}開始`)).lastIndexOf(true);
+        assert.ok(!s.log.slice(start).some((t) => /バースト|22以上/.test(t)), 'ラウンド中のログに漏れない');
+      }
     }
   }
 });

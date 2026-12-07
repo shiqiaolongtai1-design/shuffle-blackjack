@@ -2,7 +2,7 @@
  * Service Worker：初回に全ファイルを保存し、以後は通信なしで起動する（8章, N-02）。
  * 新しい版を公開するときは VERSION を上げる。ゲームの途中データ（localStorage）には触れない。
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = 'shuffle-blackjack-' + VERSION;
 const FILES = [
   './',
