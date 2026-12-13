@@ -240,6 +240,15 @@ select, input {
 
 
 /* ---------- チップ制 ---------- */
+.dealerbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.dealerbar .hand { flex-wrap: nowrap; flex: none; }
+.dealerbar .card { width: 40px; height: 56px; }
+.dealerbar .card .rank, .dealerbar .card .suit { font-size: 1rem; }
+.dealer-text { display: flex; flex-direction: column; min-width: 0; }
+.dealer-text small { color: var(--muted); }
+.dealer-res { border-color: var(--accent); }
+.chip.vs-win { background: #1d4030; border-color: var(--ok); }
+.chip.vs-lose { background: #4a2220; border-color: var(--danger); }
 .btn.danger { background: transparent; border-color: var(--danger); color: #f3b1a9; }
 .chip.dropped { background: #2a2a2a; border-color: #666; color: var(--muted); }
 .chip.out { background: #1b1b1b; border-color: #444; color: #777; }

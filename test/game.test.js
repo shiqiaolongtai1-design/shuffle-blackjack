@@ -359,8 +359,11 @@ test('シャッフル回数は 1〜5 回で設定でき、毎ラウンドその�
 
 /* ---------- チップ制 ---------- */
 
+/** dealer：ディーラーの2枚（1枚目が公開札）。省略時は17で、引かずに止まる */
 function chipGame(hands, rest, opts = {}) {
-  return Game.createGame(Object.assign({ names: hands.map((_, i) => 'P' + i), rounds: 5, mode: 'chips', deck: deckFor(hands, rest) }, opts));
+  const dealt = deckFor(hands, rest);
+  dealt.splice(hands.length * 2, 0, ...cards(opts.dealer || '10C 7C'));
+  return Game.createGame(Object.assign({ names: hands.map((_, i) => 'P' + i), rounds: 5, mode: 'chips', deck: dealt }, opts));
 }
 
 function betAll(s, amounts) {
@@ -453,15 +456,15 @@ test('チップ制：勝者が場を取り、同点は山分け。全員バー�
   let s = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [10, 10, 10]);
   for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
   assert.deepEqual(s.result.winners, [0, 1]);
-  assert.deepEqual(s.result.entries.map((e) => e.payout), [15, 15, 0]);
-  assert.deepEqual(coinsOf(s), [105, 105, 90]);
+  assert.deepEqual(s.result.entries.map((e) => e.payout), [25, 25, 0], '場15枚＋ディーラーから10枚');
+  assert.deepEqual(coinsOf(s), [115, 115, 90]);
 
   // 割り切れない場は、ラウンドの最初の席に近い勝者から 1 枚ずつ
   let u = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [5, 5, 5]);
   u = act(u, { type: 'stand', player: 0, raiseTo: 6 });
   u = act(u, { type: 'stand', player: 1 });
   u = act(u, { type: 'drop', player: 2 });
-  assert.deepEqual(u.result.entries.map((e) => e.payout), [9, 8, 0], '17 枚を 2 人で');
+  assert.deepEqual(u.result.entries.map((e) => e.payout), [15, 14, 0], '17枚を2人で（9と8）＋ディーラーから6枚ずつ');
 
   let t = betAll(chipGame([['KS', '9S'], ['KH', '9H']], 'KC KD'), [20, 5]);
   t = act(t, { type: 'hit', player: 0 });
@@ -469,13 +472,13 @@ test('チップ制：勝者が場を取り、同点は山分け。全員バー�
   t = act(t, { type: 'stand', player: 0 });
   t = act(t, { type: 'stand', player: 1 });
   assert.equal(t.result.refunded, true);
-  assert.deepEqual(coinsOf(t), [100, 100], '全員に返却');
+  assert.deepEqual(coinsOf(t), [100, 100]);
 });
 
 test('チップ制：コインがなくなった人は脱落し、1 人になったらマッチ終了。再戦で 100 枚に戻る', () => {
   let s = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], '2C 3C', { rounds: 10 }), [100, 100, 100]);
   for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
-  assert.deepEqual(coinsOf(s), [300, 0, 0]);
+  assert.deepEqual(coinsOf(s), [400, 0, 0]);
   assert.equal(Game.isMatchOver(s), true);
   s = act(s, { type: 'nextRound' });
   assert.equal(s.phase, 'matchEnd');
@@ -488,7 +491,7 @@ test('チップ制：コインがなくなった人は脱落し、1 人になっ
   t = act(t, { type: 'stand', player: 0 }); // 100 枚までコール
   t = act(t, { type: 'stand', player: 1 });
   t = act(t, { type: 'drop', player: 2 });
-  assert.deepEqual(coinsOf(t), [210, 0, 90]);
+  assert.deepEqual(coinsOf(t), [310, 0, 90]);
   t = act(t, { type: 'nextRound' });
   assert.equal(t.players[1].status, 'out', 'P1 は脱落');
   assert.equal(t.players[1].hand.length, 0, '札は配られない');
@@ -504,10 +507,11 @@ test('古い保存データ（version 1）を読み込める', () => {
   assert.deepEqual(s.players.map((p) => p.shufflesLeft), [1, 0]);
 });
 
-test('チップ制：ランダムに遊んでもラウンドは終わり、コインの合計は変わらず、バーストは漏れない', () => {
+test('チップ制：ランダムに遊んでもラウンドは終わり、コインの増減はディーラーとの分だけ、バーストと伏せ札は漏れない', () => {
   for (let g = 0; g < 300; g++) {
     let s = Game.createGame({ names: ['a', 'b', 'c', 'd'], rounds: 3, mode: 'chips', shufflesPerRound: 1 + Deck.randomInt(5) });
     let steps = 0;
+    let expected = 400;
     while (s.phase !== 'matchEnd') {
       assert.ok(++steps < 3000, '無限ループしない');
       const h = Game.holder(s);
@@ -530,11 +534,19 @@ test('チップ制：ランダムに遊んでもラウンドは終わり、コ�
         a = { type: 'shufflePick', player: h, index: Deck.randomInt(s.players[s.shuffle.from].hand.length) };
       } else a = { type: 'ackShuffle', player: h };
       s = act(s, a);
-      assert.equal(allCoins(s), 400, 'コインの合計は 400 のまま');
+      if (s.phase === 'roundEnd') {
+        const r = s.result;
+        expected += r.entries.reduce((n, e) => n + e.dealerPay, 0) - (r.refunded ? r.entries.reduce((n, e) => n + (e.dropped ? e.bet : 0), 0) : 0);
+        if (r.byDrop) assert.equal(s.dealer.hand.length, 2, 'ショーダウンなしなら引かない');
+        else assert.ok(Game.total(s.dealer) >= 17);
+      } else if (s.phase !== 'matchEnd') assert.equal(s.dealer.hand.length, 2, 'ラウンド中は引かない');
+      assert.equal(allCoins(s), expected, '増減はディーラーとの分だけ');
+      assert.equal(s.deck.length + s.dealer.hand.length + s.players.reduce((n, p) => n + p.hand.length, 0), 52);
       assert.ok(s.players.every((p) => p.coins >= 0), 'マイナスにならない');
       if (s.phase === 'turn' || s.phase === 'bet' || s.phase.startsWith('shuffle')) {
         const start = s.log.map((t) => t.startsWith(`ラウンド${s.round}開始`)).lastIndexOf(true);
         assert.ok(!s.log.slice(start).some((t) => /バースト|22以上/.test(t)), 'ラウンド中のログに漏れない');
+        assert.ok(!s.log.slice(start).some((t) => t.includes(Deck.label(s.dealer.hand[1]))), 'ディーラーの伏せ札がログに漏れない');
       }
     }
   }
@@ -556,4 +568,75 @@ test('チップ制：チェックは今の賭け額まで払い済みのとき�
   s = act(s, { type: 'stand', player: 1 });
   assert.equal(s.players[1].bet, 20, 'コールで差額を払う');
   assert.equal(Game.availableActions(s).check, true, '全員そろったら P0 もまたチェックできる');
+});
+
+/* ---------- ディーラー（チップ制） ---------- */
+
+/** 全員がそのままスタンドした結果 */
+function standAll(hands, dealer, rest, bets) {
+  let s = betAll(chipGame(hands, rest, { dealer }), bets || hands.map(() => 10));
+  while (s.phase === 'turn') s = act(s, { type: 'stand', player: s.current });
+  return s;
+}
+const vs = (s) => s.result.entries.map((e) => e.vsDealer);
+
+test('ディーラー：1枚だけ公開し、手番もシャッフルもない。全員の手番の後に17以上まで引く', () => {
+  let s = betAll(chipGame([['KS', '9S'], ['KH', '8H']], '4C 3D 9D', { dealer: '6C 5C' }), [10, 10]);
+  assert.deepEqual(Game.dealerUpcard(s), c('6C'));
+  assert.ok(s.log.some((t) => t.includes('♣6')));
+  assert.deepEqual(Game.shuffleTargets(s, 0), [1], 'ディーラーは指名できない');
+  s = act(s, { type: 'stand', player: 0 });
+  assert.equal(s.current, 1);
+  assert.equal(s.dealer.hand.length, 2);
+  s = act(s, { type: 'stand', player: 1 });
+  assert.equal(s.phase, 'roundEnd');
+  assert.deepEqual(s.dealer.hand.map(Deck.label), ['♣6', '♣5', '♣4', '♦3'], '11→15→18 で止まる');
+  assert.deepEqual(vs(s), ['win', 'push']);
+});
+
+test('ディーラー：ポイント制にはいない', () => {
+  assert.equal(newGame([['KS', '9S'], ['KH', '8H']]).dealer, null);
+});
+
+test('ディーラー：2位でも勝てば賭けた額をもらえる。負けた人は失うだけ', () => {
+  const s = standAll([['KS', 'QS'], ['KH', '9H'], ['KD', '7D']], '10C 8C');
+  assert.deepEqual(vs(s), ['win', 'win', 'lose']);
+  assert.deepEqual(coinsOf(s), [130, 100, 90], '1位は場30＋10、2位は±0');
+});
+
+test('ディーラー：引き分けの1位は場だけ取る。1位も負けなら降りなかった人にだけ返す', () => {
+  const push = standAll([['KS', '8S'], ['KH', '7H']], '10C 8C');
+  assert.deepEqual(vs(push), ['push', 'lose']);
+  assert.deepEqual(coinsOf(push), [110, 90]);
+  const lose = standAll([['KS', '8S'], ['KH', '7H']], '10C 9C');
+  assert.equal(lose.result.refunded, true);
+  assert.deepEqual(lose.result.winners, []);
+  assert.deepEqual(coinsOf(lose), [100, 100]);
+  let d = betAll(chipGame([['KS', '8S'], ['KH', '7H'], ['KD', '6D']], '', { dealer: '10C 9C' }), [10, 10, 10]);
+  d = act(d, { type: 'drop', player: 0 });
+  while (d.phase === 'turn') d = act(d, { type: 'stand', player: d.current });
+  assert.deepEqual(coinsOf(d), [90, 100, 100], '降りた人の分は戻らない');
+});
+
+test('ディーラー：バーストしたら残った全員の勝ち。ナチュラルは3枚の21より強い', () => {
+  const bust = standAll([['KS', '2S'], ['KH', '3H']], '10C 6C', 'KC');
+  assert.equal(bust.result.dealer.bust, true);
+  assert.deepEqual(vs(bust), ['win', 'win']);
+  assert.deepEqual(vs(standAll([['AS', 'KS'], ['KH', '9H']], '10C 6C', '5C')), ['win', 'lose']);
+  assert.deepEqual(vs(standAll([['AS', 'KS'], ['KH', '9H']], 'AC KC')), ['push', 'lose']);
+  let s = betAll(chipGame([['KS', '5S'], ['KH', '9H']], '6C', { dealer: 'AC KC' }), [10, 10]);
+  s = act(s, { type: 'hit', player: 0 });
+  while (s.phase === 'turn') s = act(s, { type: 'stand', player: s.current });
+  assert.deepEqual(vs(s), ['lose', 'lose']);
+});
+
+test('ディーラー追加前（version 2）のチップ制の途中データを続けられる', () => {
+  const old = JSON.parse(JSON.stringify(betAll(chipGame([['KS', '9S'], ['KH', '8H']], '10D 8D 2C'), [10, 10])));
+  old.version = 2;
+  delete old.dealer;
+  let s = Game.migrate(old);
+  assert.equal(Game.isValidState(s), true);
+  assert.deepEqual(s.dealer.hand.map(Deck.label), ['♦10', '♦8']);
+  while (s.phase === 'turn') s = act(s, { type: 'stand', player: s.current });
+  assert.deepEqual(vs(s), ['win', 'push']);
 });

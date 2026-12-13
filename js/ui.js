@@ -104,6 +104,18 @@
     return el('p', { class: 'potbar' }, ['場 ', el('b', { text: Game.pot(G) + '枚' }), '　今の賭け額 ', el('b', { text: G.level + '枚' })]);
   }
 
+  /** チップ制：ディーラーの札。ラウンド中は1枚目だけ表、もう1枚は伏せる */
+  function dealerBar() {
+    if (!chips() || !G.dealer) return null;
+    return el('section', { class: 'dealerbar' }, [
+      el('div', { class: 'dealer-text' }, [
+        el('b', { text: 'ディーラー' }),
+        el('small', { text: 'もう1枚は全員の手番の後に公開' }),
+      ]),
+      el('div', { class: 'hand' }, [cardEl(Game.dealerUpcard(G)), backEl()]),
+    ]);
+  }
+
   function miniBacks(n) {
     const wrap = el('span', { class: 'mini-backs', 'aria-label': n + '枚' });
     for (let i = 0; i < n; i++) wrap.appendChild(el('span', { class: 'mini-back' }));
@@ -272,7 +284,7 @@
     const prevMode = (G && G.mode) || 'points';
     const modeBox = el('div', { class: 'seg', role: 'radiogroup' }, [
       ['points', 'ポイント制', '順位で 3・2・1 点'],
-      ['chips', 'チップ制', `${Game.START_COINS}枚から賭け合う`],
+      ['chips', 'チップ制', `${Game.START_COINS}枚で賭け、ディーラーとも勝負`],
     ].map(([v, label, sub]) => el('label', { class: 'seg-opt' }, [
       el('input', { type: 'radio', name: 'mode', value: v, checked: v === prevMode }),
       el('span', { class: 'seg-label' }, [el('b', { text: label }), el('small', { text: sub })]),
@@ -339,7 +351,10 @@
           li('ドロップ：そのラウンドを降ります。賭けたコインは戻りません。'),
           li('スタンドした後でもレイズで賭け額が上がったら、コールかドロップを選ぶ手番が回ってきます。'),
           li('賭け額の上限は、降りていない人のうち一番少ない「手持ち＋賭けた額」。誰でも必ずコールできます。'),
-          li('ラウンドの1位が場のコインを全部取ります（同点は山分け）。他の全員がドロップしたら残った1人が取ります。勝者がいなければ全員に返します。'),
+          li('ディーラー：最初の2枚のうち1枚だけ公開します。手番もシャッフルもなく、指名もできません。全員の手番が終わったら残りを公開し、17以上になるまで引き続けます。'),
+          li('降りなかった人は、それぞれディーラーとも勝負します。勝てば、賭けた額と同じ枚数をディーラーからもらえます（2位以下でももらえます）。バーストした人は、ディーラーがバーストしても負けです。'),
+          li('場のコインは、ディーラーに負けていない1位が全部取ります（同点は山分け）。全員がディーラーに負けたら、降りなかった人には賭けた額が戻ります（ドロップした人の分は戻りません）。'),
+          li('他の全員がドロップしたら、残った1人が場を取ります。このときディーラーとの勝負はありません。'),
           li('コインがなくなった人は脱落。規定ラウンドが終わるか、コインが残っている人が1人になったらマッチ終了。コインが一番多い人が優勝です。'),
         ]),
       ]),
@@ -384,6 +399,7 @@
           render();
         }),
       ]),
+      dealerBar(),
       potBar(),
       playersTable({ highlight: h, scores: true }),
       logPanel(),
@@ -447,6 +463,20 @@
     return e.rank + '位';
   }
 
+  const VS_LABEL = { win: 'ディーラーに勝ち', push: '引き分け', lose: 'ディーラーに負け' };
+
+  /** チップ制：ショーダウン後のディーラーの手札 */
+  function dealerResult(r) {
+    if (!r.dealer || !G.dealer) return null;
+    return el('section', { class: 'res dealer-res' }, [
+      el('div', { class: 'res-head' }, [
+        el('b', { text: 'ディーラー' }),
+        el('span', { class: 'res-total', text: '合計 ' + r.dealer.total + (r.dealer.bust ? '（バースト）' : r.dealer.natural ? '（ナチュラル）' : '') }),
+      ]),
+      handEl(G.dealer.hand),
+    ]);
+  }
+
   function renderRoundEnd() {
     const r = G.result;
     const weight = (e) => (e.out ? 3 : e.dropped ? 2 : e.bust ? 1 : 0);
@@ -454,29 +484,35 @@
     const last = Game.isMatchOver(G);
     let banner = null;
     if (chips()) {
-      if (r.refunded) banner = `勝者なし：場の ${r.pot}枚 は全員に返しました`;
+      if (r.refunded) banner = r.dealer ? '全員ディーラーに負け：降りなかった人に賭けた額を返しました' : `勝者なし：場の ${r.pot}枚 は全員に返しました`;
       else banner = `場 ${r.pot}枚 → ${r.winners.map((i) => G.players[i].name).join('・')} さん${r.byDrop ? '（他の全員がドロップ）' : ''}`;
     } else if (r.allBust) banner = '全員バースト：勝者なし';
     return el('main', { class: 'screen shared result' }, [
       el('header', { class: 'bar' }, [el('h1', { text: `ラウンド ${G.round} の結果` })]),
       banner ? el('p', { class: 'banner', text: banner }) : null,
+      dealerResult(r),
       el('ul', { class: 'results' }, order.filter((e) => !e.out).map((e) => {
         const p = G.players[e.player];
         const win = r.winners.includes(e.player);
         let gain;
         if (chips()) {
           const net = e.payout - e.bet;
-          gain = `賭け ${e.bet}枚 → ${net > 0 ? '+' : ''}${net}枚`;
+          const fromPot = e.payout - (e.dealerPay || 0);
+          gain = [
+            el('b', { text: net > 0 ? `+${net}枚` : net === 0 ? '±0枚' : `−${-net}枚` }),
+            el('small', { class: 'muted', text: ` 賭け−${e.bet}` + (fromPot ? `・${r.refunded ? '返却' : '場'}+${fromPot}` : '') + (e.dealerPay ? `・ディーラー+${e.dealerPay}` : '') }),
+          ];
         } else gain = '+' + e.points + '点' + (e.bonus ? '（ナチュラル+1含む）' : '');
         return el('li', { class: 'res' + (win ? ' win' : '') + (e.bust || e.dropped ? ' bust' : '') }, [
           el('div', { class: 'res-head' }, [
             el('span', { class: 'rank-badge', text: resultBadge(e) }),
             el('b', { text: p.name }),
+            e.vsDealer ? el('span', { class: 'chip vs-' + e.vsDealer, text: VS_LABEL[e.vsDealer] }) : null,
             el('span', { class: 'res-total', text: '合計 ' + e.total + (e.natural ? '（ナチュラル）' : '') }),
           ]),
           handEl(p.hand),
           el('div', { class: 'res-points' }, [
-            el('span', { text: gain }),
+            el('span', null, gain),
             el('span', { class: 'muted', text: (chips() ? '手持ち ' : '累計 ') + valueText(p) }),
           ]),
         ]);
@@ -578,6 +614,7 @@
     const pick = stepper(Math.min(10, cap), 1, cap, (v) => { amount = v; go.textContent = v + '枚ベットする'; });
     return el('main', { class: 'screen personal' }, [
       personalHeader('ベットする'),
+      dealerBar(),
       myHandSection(p, null),
       walletLine(p),
       el('p', { class: 'muted', text: `好きな枚数を賭けてください（1〜${cap}枚）。上限は、一番コインが少ない人の手持ちです。額は全員がベットし終えるまで他の人には見えません。` }),
@@ -642,6 +679,7 @@
     else if (G.deck.length === 0) note = '山札がなくなりました。スタンドかシャッフルのみです。';
     return el('main', { class: 'screen personal' }, [
       personalHeader('あなたの手番'),
+      dealerBar(),
       myHandSection(p, note),
       betPanel(av),
       el('div', { class: 'actions' }, [
@@ -661,6 +699,7 @@
     const p = G.players[me];
     return el('main', { class: 'screen personal' }, [
       personalHeader('レイズへの対応'),
+      dealerBar(),
       myHandSection(p, null, true),
       el('p', { class: 'lead', text: `スタンドした後にレイズがあり、賭け額が ${G.level}枚 になりました。コールして勝負を続けるか、ドロップして降りるかを選んでください。` }),
       el('p', { class: 'potbar' }, ['場 ', el('b', { text: Game.pot(G) + '枚' })]),

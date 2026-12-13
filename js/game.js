@@ -4,7 +4,8 @@
  *
  * 得点方式は2つ：
  *   points … 順位点（J-05）
- *   chips  … 全員100コインから。ラウンド開始時に各自ベットし、手番ごとにチェック／コール／レイズ／ドロップを選ぶ
+ *   chips  … 全員100コインから。ラウンド開始時に各自ベットし、手番ごとにチェック／コール／レイズ／ドロップを選ぶ。
+ *            プレイヤー同士で場を取り合い、さらに各自がディーラーとも勝負する
  */
 (function (root, factory) {
   const isNode = typeof module === 'object' && module.exports;
@@ -25,7 +26,8 @@
   const LOG_MAX = 60;
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 4;
-  const VERSION = 2;
+  const DEALER_STAND = 17; // チップ制：ディーラーは17以上になるまで引く
+  const VERSION = 3;
 
   function clone(s) {
     return JSON.parse(JSON.stringify(s));
@@ -73,6 +75,7 @@
       current: 0,
       phase: 'turn',
       level: 0, // チップ制：今の賭け額（全員がここまで払う）
+      dealer: null, // チップ制：{ hand }。hand[0] だけが公開札。ポイント制では null
       shuffle: null,
       history: [],
       log: [],
@@ -106,6 +109,7 @@
     }
     const seats = seatsFromFirst(s);
     for (let k = 0; k < 2; k++) for (const i of seats) s.players[i].hand.push(s.deck.shift());
+    s.dealer = isChips(s) ? { hand: [s.deck.shift(), s.deck.shift()] } : null;
     s.current = seats[0];
     s.level = 0;
     s.shuffle = null;
@@ -114,6 +118,7 @@
     if (isChips(s)) {
       s.phase = 'bet';
       addLog(s, `ラウンド${s.round}開始。全員ベットしてください（最初は${s.players[s.current].name}さん）`);
+      addLog(s, `ディーラーの公開札は ${Deck.label(dealerUpcard(s))}`);
     } else {
       s.phase = 'turn';
       addLog(s, `ラウンド${s.round}開始。最初は${s.players[s.current].name}さん`);
@@ -157,6 +162,18 @@
     n.level = target;
     if (raiseTo != null) return `${target}枚にレイズ`;
     return pay > 0 ? `コール（+${pay}枚）` : 'チェック';
+  }
+
+  /* ---------- ディーラー（チップ制） ---------- */
+
+  /** 全員に見せてよいディーラーの札（1枚目だけ） */
+  function dealerUpcard(s) {
+    return s.dealer ? s.dealer.hand[0] : null;
+  }
+
+  /** 全員の手番が終わった後、17以上になるまで引く */
+  function playDealer(s) {
+    while (total(s.dealer) < DEALER_STAND && s.deck.length > 0) s.dealer.hand.push(s.deck.shift());
   }
 
   /* ---------- 手番の進行 ---------- */
@@ -228,6 +245,16 @@
 
   /* ---------- 勝敗（J-01〜J-05） ---------- */
 
+  /** a が b より強いか。同じ合計なら2枚で21（ナチュラル）が上（J-02） */
+  function better(a, b) {
+    return a.total > b.total || (a.total === b.total && a.natural && !b.natural);
+  }
+
+  /** 降りずに残っているのが1人だけか（ディーラーとの勝負はしない） */
+  function wonByDrop(s) {
+    return isChips(s) && contenders(s).length === 1;
+  }
+
   function computeResult(s) {
     const entries = s.players.map((p, i) => {
       const t = total(p);
@@ -237,10 +264,12 @@
       return {
         player: i, total: t, out, dropped, bust,
         natural: !out && !dropped && !bust && Deck.isNatural(p.hand),
-        rank: null, points: 0, bonus: 0, bet: p.bet, payout: 0,
+        rank: null, points: 0, bonus: 0, bet: p.bet,
+        payout: 0, // 受け取る合計（場の取り分＋ディーラーからの分）
+        dealerPay: 0, // うちディーラーからの分
+        vsDealer: null, // 'win' | 'push' | 'lose'
       };
     });
-    const better = (a, b) => a.total > b.total || (a.total === b.total && a.natural && !b.natural);
     const alive = entries.filter((e) => !e.out && !e.dropped && !e.bust);
     for (const e of alive) {
       e.rank = 1 + alive.filter((o) => o !== e && better(o, e)).length;
@@ -251,37 +280,46 @@
       }
     }
     let winners = alive.filter((e) => e.rank === 1).map((e) => e.player);
-    let byDrop = false;
-    let refunded = false;
     const thePot = pot(s);
-    if (isChips(s)) {
-      const left = entries.filter((e) => !e.out && !e.dropped);
-      if (left.length === 1) {
-        // 他の全員が降りたら、残った1人が勝ち（バーストしていても）
-        winners = [left[0].player];
-        byDrop = true;
+    const byDrop = wonByDrop(s);
+    let dealer = null;
+    if (byDrop) {
+      // 他の全員が降りたら、残った1人が場を取る（バーストしていても）。ディーラーとは勝負しない
+      winners = contenders(s);
+    } else if (isChips(s)) {
+      const t = total(s.dealer);
+      dealer = { total: t, bust: t > 21, natural: Deck.isNatural(s.dealer.hand) };
+      for (const e of entries) {
+        if (e.out || e.dropped) continue;
+        if (e.bust) e.vsDealer = 'lose'; // ディーラーもバーストしていても、バーストした人は負け
+        else if (dealer.bust || better(e, dealer)) e.vsDealer = 'win';
+        else e.vsDealer = better(dealer, e) ? 'lose' : 'push';
+        if (e.vsDealer === 'win') e.dealerPay = e.bet;
+        e.payout += e.dealerPay;
       }
-      if (winners.length === 0) {
-        // 勝者なし：全員に賭けた額を返す
-        refunded = true;
-        for (const e of entries) e.payout = e.bet;
-      } else {
-        // 山分け。割り切れない分はラウンドの最初の席に近い勝者から1枚ずつ
-        const order = seatsFromFirst(s).filter((i) => winners.includes(i));
-        const share = Math.floor(thePot / winners.length);
-        let rest = thePot - share * winners.length;
-        for (const i of order) {
-          entries[i].payout = share + (rest > 0 ? 1 : 0);
-          if (rest > 0) rest--;
-        }
+      // 1位でもディーラーに負けていたら場は取れない（1位が負けなら全員負け）
+      winners = winners.filter((i) => entries[i].vsDealer !== 'lose');
+    }
+    if (isChips(s) && winners.length > 0) {
+      // 山分け。割り切れない分はラウンドの最初の席に近い勝者から1枚ずつ
+      const order = seatsFromFirst(s).filter((i) => winners.includes(i));
+      const share = Math.floor(thePot / winners.length);
+      let rest = thePot - share * winners.length;
+      for (const i of order) {
+        entries[i].payout += share + (rest > 0 ? 1 : 0);
+        if (rest > 0) rest--;
       }
     }
-    return { entries, winners, allBust: winners.length === 0, byDrop, refunded, pot: thePot };
+    // 全員ディーラーに負け：降りなかった人には賭けた額を返す（降りた人の分は戻らない）
+    const refunded = isChips(s) && winners.length === 0;
+    if (refunded) for (const e of entries) if (!e.out && !e.dropped) e.payout = e.bet;
+    return { entries, winners, allBust: alive.length === 0, byDrop, dealer, refunded, pot: thePot };
   }
 
   function endRound(s) {
     s.phase = 'roundEnd';
     s.current = null;
+    if (isChips(s) && !wonByDrop(s)) playDealer(s);
     const result = computeResult(s);
     for (const e of result.entries) {
       const p = s.players[e.player];
@@ -294,7 +332,7 @@
     s.result = result;
     const names = result.winners.map((i) => s.players[i].name).join('・');
     if (isChips(s)) {
-      if (result.refunded) addLog(s, `ラウンド${s.round}終了：勝者なし。ベットは全員に返却`);
+      if (result.refunded) addLog(s, `ラウンド${s.round}終了：勝者なし。降りなかった人にベットを返却`);
       else addLog(s, `ラウンド${s.round}終了：${names}さんが${result.pot}枚の場を獲得${result.byDrop ? '（他の全員がドロップ）' : ''}`);
     } else if (result.allBust) addLog(s, `ラウンド${s.round}終了：全員バーストで勝者なし`);
     else addLog(s, `ラウンド${s.round}終了：1位 ${names}さん`);
@@ -510,11 +548,11 @@
     return { playing: 'プレイ中', stand: 'スタンド', dropped: 'ドロップ', out: '脱落' }[publicStatus(p)];
   }
 
-  /** 古い版（version 1）の保存データを今の形に直す */
+  /** 古い版の保存データを今の形に直す */
   function migrate(s) {
     if (!s || typeof s !== 'object') return s;
     if (s.version === 1) {
-      s.version = VERSION;
+      s.version = 2;
       s.mode = 'points';
       s.shufflesPerRound = 1;
       s.level = 0;
@@ -524,6 +562,13 @@
         p.coins = 0;
         p.bet = 0;
       }
+    }
+    if (s.version === 2) {
+      // ディーラー追加前。チップ制のラウンド途中なら、残りの山札からディーラーに配る
+      s.version = VERSION;
+      const inRound = s.phase !== 'roundEnd' && s.phase !== 'matchEnd';
+      s.dealer = s.mode === 'chips' && inRound && s.deck.length >= 2 ? { hand: [s.deck.shift(), s.deck.shift()] } : null;
+      if (s.mode === 'chips' && inRound && !s.dealer) return null;
     }
     return s;
   }
@@ -538,7 +583,7 @@
   return {
     PLAYING, STAND, BUST, DROPPED, OUT, START_COINS, MIN_PLAYERS, MAX_PLAYERS,
     createGame, startRound, apply, holder, availableActions, isBetOnlyTurn, shuffleTargets,
-    betCap, pot, computeResult, isMatchOver, matchWinners, matchValue,
+    dealerUpcard, betCap, pot, computeResult, isMatchOver, matchWinners, matchValue,
     statusLabel, publicStatus, publicStatusLabel, total, migrate, isValidState,
   };
 });
