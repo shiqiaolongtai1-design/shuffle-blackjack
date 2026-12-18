@@ -456,15 +456,15 @@ test('チップ制：勝者が場を取り、同点は山分け。全員バー�
   let s = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [10, 10, 10]);
   for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
   assert.deepEqual(s.result.winners, [0, 1]);
-  assert.deepEqual(s.result.entries.map((e) => e.payout), [25, 25, 0], '場15枚＋ディーラーから10枚');
-  assert.deepEqual(coinsOf(s), [115, 115, 90]);
+  assert.deepEqual(s.result.entries.map((e) => e.payout), [28, 28, 0], '場30×1.2=36を2人で＋ディーラーから10枚');
+  assert.deepEqual(coinsOf(s), [118, 118, 90]);
 
   // 割り切れない場は、ラウンドの最初の席に近い勝者から 1 枚ずつ
   let u = betAll(chipGame([['KS', '9S'], ['KH', '9H'], ['2D', '3D']], '2C'), [5, 5, 5]);
   u = act(u, { type: 'stand', player: 0, raiseTo: 6 });
   u = act(u, { type: 'stand', player: 1 });
   u = act(u, { type: 'drop', player: 2 });
-  assert.deepEqual(u.result.entries.map((e) => e.payout), [15, 14, 0], '17枚を2人で（9と8）＋ディーラーから6枚ずつ');
+  assert.deepEqual(u.result.entries.map((e) => e.payout), [17, 16, 0], '場17×1.2=20.4→21枚を2人で（11と10）＋ディーラーから6枚ずつ');
 
   let t = betAll(chipGame([['KS', '9S'], ['KH', '9H']], 'KC KD'), [20, 5]);
   t = act(t, { type: 'hit', player: 0 });
@@ -478,7 +478,7 @@ test('チップ制：勝者が場を取り、同点は山分け。全員バー�
 test('チップ制：コインがなくなった人は脱落し、1 人になったらマッチ終了。再戦で 100 枚に戻る', () => {
   let s = betAll(chipGame([['KS', '9S'], ['KH', '7H'], ['2D', '3D']], '2C 3C', { rounds: 10 }), [100, 100, 100]);
   for (let i = 0; i < 3; i++) s = act(s, { type: 'stand', player: s.current });
-  assert.deepEqual(coinsOf(s), [400, 0, 0]);
+  assert.deepEqual(coinsOf(s), [460, 0, 0], '場300×1.2＋ディーラーから100');
   assert.equal(Game.isMatchOver(s), true);
   s = act(s, { type: 'nextRound' });
   assert.equal(s.phase, 'matchEnd');
@@ -491,7 +491,7 @@ test('チップ制：コインがなくなった人は脱落し、1 人になっ
   t = act(t, { type: 'stand', player: 0 }); // 100 枚までコール
   t = act(t, { type: 'stand', player: 1 });
   t = act(t, { type: 'drop', player: 2 });
-  assert.deepEqual(coinsOf(t), [310, 0, 90]);
+  assert.deepEqual(coinsOf(t), [352, 0, 90], '場210×1.2＋ディーラーから100');
   t = act(t, { type: 'nextRound' });
   assert.equal(t.players[1].status, 'out', 'P1 は脱落');
   assert.equal(t.players[1].hand.length, 0, '札は配られない');
@@ -536,7 +536,7 @@ test('チップ制：ランダムに遊んでもラウンドは終わり、コ�
       s = act(s, a);
       if (s.phase === 'roundEnd') {
         const r = s.result;
-        expected += r.entries.reduce((n, e) => n + e.dealerPay, 0) - (r.refunded ? r.entries.reduce((n, e) => n + (e.dropped ? e.bet : 0), 0) : 0);
+        expected += r.entries.reduce((n, e) => n + e.payout, 0) - r.pot;
         if (r.byDrop) assert.equal(s.dealer.hand.length, 2, 'ショーダウンなしなら引かない');
         else assert.ok(Game.total(s.dealer) >= 17);
       } else if (s.phase !== 'matchEnd') assert.equal(s.dealer.hand.length, 2, 'ラウンド中は引かない');
@@ -601,21 +601,24 @@ test('ディーラー：ポイント制にはいない', () => {
 test('ディーラー：2位でも勝てば賭けた額をもらえる。負けた人は失うだけ', () => {
   const s = standAll([['KS', 'QS'], ['KH', '9H'], ['KD', '7D']], '10C 8C');
   assert.deepEqual(vs(s), ['win', 'win', 'lose']);
-  assert.deepEqual(coinsOf(s), [130, 100, 90], '1位は場30＋10、2位は±0');
+  assert.deepEqual(coinsOf(s), [136, 100, 90], '1位は場30×1.2＋10、2位は±0');
 });
 
-test('ディーラー：引き分けの1位は場だけ取る。1位も負けなら降りなかった人にだけ返す', () => {
+test('ディーラー：引き分けの1位は場だけ取る。1位が負けなら場の半分', () => {
   const push = standAll([['KS', '8S'], ['KH', '7H']], '10C 8C');
   assert.deepEqual(vs(push), ['push', 'lose']);
   assert.deepEqual(coinsOf(push), [110, 90]);
   const lose = standAll([['KS', '8S'], ['KH', '7H']], '10C 9C');
-  assert.equal(lose.result.refunded, true);
-  assert.deepEqual(lose.result.winners, []);
-  assert.deepEqual(coinsOf(lose), [100, 100]);
+  assert.deepEqual(lose.result.winners, [0]);
+  assert.deepEqual(coinsOf(lose), [100, 90], '場20の半分');
   let d = betAll(chipGame([['KS', '8S'], ['KH', '7H'], ['KD', '6D']], '', { dealer: '10C 9C' }), [10, 10, 10]);
   d = act(d, { type: 'drop', player: 0 });
   while (d.phase === 'turn') d = act(d, { type: 'stand', player: d.current });
-  assert.deepEqual(coinsOf(d), [90, 100, 100], '降りた人の分は戻らない');
+  assert.deepEqual(coinsOf(d), [90, 105, 90], '場30の半分');
+  const half = standAll([['KS', '8S'], ['KH', '7H'], ['KD', '6D']], '10C 9C', '', [5, 5, 5]);
+  assert.deepEqual(coinsOf(half), [103, 95, 95], '場15の半分7.5は切り上げて8');
+  const up = standAll([['KS', '8S'], ['KH', '7H']], '10C 7C', '', [7, 7]);
+  assert.deepEqual(coinsOf(up), [117, 93], '場14×1.2=16.8は切り上げて17＋ディーラーから7');
 });
 
 test('ディーラー：バーストしたら残った全員の勝ち。ナチュラルは3枚の21より強い', () => {

@@ -26,6 +26,7 @@
   const LOG_MAX = 60;
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 4;
+  const POT_RATE = { win: 1.2, push: 1, lose: 0.5 }; // チップ制：1位が受け取る場の倍率（ディーラーとの勝敗で）
   const DEALER_STAND = 17; // チップ制：ディーラーは17以上になるまで引く
   const VERSION = 3;
 
@@ -297,23 +298,26 @@
         if (e.vsDealer === 'win') e.dealerPay = e.bet;
         e.payout += e.dealerPay;
       }
-      // 1位でもディーラーに負けていたら場は取れない（1位が負けなら全員負け）
-      winners = winners.filter((i) => entries[i].vsDealer !== 'lose');
     }
+    // 1位が受け取る場：ディーラーに勝ち 1.2倍、引き分け そのまま、負け 半分（端数は切り上げ）。
+    // 同点の1位は合計もナチュラルかどうかも同じなので、ディーラーとの勝敗もそろう
+    let potRate = 1;
+    if (dealer && winners.length > 0) potRate = POT_RATE[entries[winners[0]].vsDealer];
+    const potWon = Math.ceil(thePot * potRate - 1e-9) // 1e-9：小数の誤差で1枚多くならないように;
     if (isChips(s) && winners.length > 0) {
       // 山分け。割り切れない分はラウンドの最初の席に近い勝者から1枚ずつ
       const order = seatsFromFirst(s).filter((i) => winners.includes(i));
-      const share = Math.floor(thePot / winners.length);
-      let rest = thePot - share * winners.length;
+      const share = Math.floor(potWon / winners.length);
+      let rest = potWon - share * winners.length;
       for (const i of order) {
         entries[i].payout += share + (rest > 0 ? 1 : 0);
         if (rest > 0) rest--;
       }
     }
-    // 全員ディーラーに負け：降りなかった人には賭けた額を返す（降りた人の分は戻らない）
+    // 全員バースト：降りなかった人には賭けた額を返す（降りた人の分は戻らない）
     const refunded = isChips(s) && winners.length === 0;
     if (refunded) for (const e of entries) if (!e.out && !e.dropped) e.payout = e.bet;
-    return { entries, winners, allBust: alive.length === 0, byDrop, dealer, refunded, pot: thePot };
+    return { entries, winners, allBust: alive.length === 0, byDrop, dealer, refunded, pot: thePot, potRate, potWon };
   }
 
   function endRound(s) {
@@ -332,8 +336,8 @@
     s.result = result;
     const names = result.winners.map((i) => s.players[i].name).join('・');
     if (isChips(s)) {
-      if (result.refunded) addLog(s, `ラウンド${s.round}終了：勝者なし。降りなかった人にベットを返却`);
-      else addLog(s, `ラウンド${s.round}終了：${names}さんが${result.pot}枚の場を獲得${result.byDrop ? '（他の全員がドロップ）' : ''}`);
+      if (result.refunded) addLog(s, `ラウンド${s.round}終了：全員バースト。降りなかった人にベットを返却`);
+      else addLog(s, `ラウンド${s.round}終了：${names}さんが場${result.pot}枚から${result.potWon}枚を獲得${result.byDrop ? '（他の全員がドロップ）' : ''}`);
     } else if (result.allBust) addLog(s, `ラウンド${s.round}終了：全員バーストで勝者なし`);
     else addLog(s, `ラウンド${s.round}終了：1位 ${names}さん`);
   }
